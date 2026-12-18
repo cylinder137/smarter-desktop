@@ -62,6 +62,35 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] 真机验收:提权子进程删除公共桌面项(9.1 最后一项)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:B 轨 9.1 真机验收挂起两项,「切桌面后图标立即刷新」已由 `e3e3d3c` 记录通过;「提权子进程能删公共桌面项」长期因需 UAC 交互而未执行。本轮由用户在场手动运行验收探针完成。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。验收探针位于 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),跑**真实**提权链路:`ElevationService.RunElevatedAsync` → `runas` → 同一 exe 以 `--elevated-apply` 重启 → `CoreServiceProvider.RunElevatedApply` → `PublicDesktopPathGuard`,不模拟、不绕过任何校验。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:17,用户手动运行,**15/15 断言全 PASS**):
+  - **payload 含 5 个操作,逐项结果与预期完全一致**:
+    | # | 操作 | 预期 | 实际 | 验证点 |
+    | --- | --- | --- | --- | --- |
+    | 0 | `SD-UAC-A.txt`(公共桌面) | 成功 | 成功 | 基本删除能力 |
+    | 1 | `SD-UAC-LOCKED.txt`(父进程 `FileShare.None` 锁住) | 失败 | 失败:`文件被占用或无法移除,已保留在公共桌面` | **单项失败不阻断其余项** |
+    | 2 | `SD-UAC-B.txt`(排在失败项之后) | 成功 | 成功 | 失败项未阻断后续项 |
+    | 3 | `SD-UAC-MISSING.txt`(不存在) | 失败 | 失败:`文件不存在(可能已被移动或删除)` | 路径守卫拒绝 |
+    | 4 | `SD-UAC-OUTSIDE.txt`(临时目录,公共桌面外) | 失败 | 失败:`路径不在公共桌面目录内` | 白名单拒绝,文件未被删 |
+  - **提权确实发生**(三条独立证据):① 此前实测非提权写公共桌面 `Permission denied`,本轮 A/B 成功删除;② LOCKED 项报的是 `IOException: being used by another process` 而**非** `UnauthorizedAccessException` —— 提权令牌仍被共享模式拦住,符合预期(提权不能绕过文件占用);③ 失败堆栈指向 `ElevatedApplyRunner.cs:line 284`,确认执行的是 B 轨子进程代码。
+  - **7.7「先写日志再执行」得到实证**(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`):`14:17:10.151 [INTENT] RunElevated` → `14:17:11.724 提权子进程启动` → 每个删除动作均为 `INTENT ElevatedRemovePublicDesktopItem` 紧接 `INFO 已从公共桌面移除` 或 `ERROR 文件被占用`;失败项带完整堆栈;收尾 `提权子进程结束:exit=1 成功=2 失败=3`。
+  - result 文件(`payload.json.result`)五项明细完整回写;退出码 `1`(`ExitPartialFailure`)、整体 `IsSuccess=false`、`IsCancelled=false`,每个失败项均带面向用户的中文原因。
+  - 测试项由探针自行创建并清理,结束后公共桌面无 `SD-UAC-*` 残留。
+- **未验证**:**UAC 弹窗交互与 R-03 取消路径**。本机 UAC 策略为 `ConsentPromptBehaviorAdmin=0`(**管理员「不提示直接提升」**)、`PromptOnSecureDesktop=0`,`runas` 不弹窗即直接授予管理员令牌,用户观察到的「窗口一闪即关」是提权后的控制台窗口而非 UAC 对话框。该项需把 `ConsentPromptBehaviorAdmin` 调回 `2` 或 `5` 后重跑才能观察,属本机安全策略配置,本轮未擅自更改。
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 探针的 `--setup` / `--cleanup` 两个辅助模式用 `runas` 自行提权创建 / 清理公共桌面测试项,**不属于产品代码**,仅为验收造数据。
+  2. 「UAC 未弹窗」是本机策略所致,**不是 `ElevationService` 缺陷**;`runas` + `UseShellExecute` 的调用方式与 7.5 一致。
+
 ### [B] 补齐子进程 moveToFile / restoreToPublicDesktop + 交付 IWindowStyleService
 
 - **提交**:与本条记录同一提交
