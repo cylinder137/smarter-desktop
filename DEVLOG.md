@@ -62,6 +62,45 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] 补齐子进程 moveToFile / restoreToPublicDesktop + 交付 IWindowStyleService
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`(基线 `main` @ `0ca5ccf`)
+- **改动原因**:
+  1. **阻塞 D 轨**:`ElevatedApplyRunner` 此前只有一条判定 —— 非 `moveToLibrary` 一律拒绝,而 D 轨 `FileMigrationService.WritePayload` 已按 ADR-15 生成 `moveToFile` + `targetDirectory`,公共桌面普通文件迁移在真实提权链路里 100% 跑不通。
+  2. **ADR-19 已定但无实现**:`restoreToPublicDesktop` 常量已由 A2 落地,全仓库无生产代码调用,C 轨 `ILibraryItemEditor.TrySetCommon` 拿不到提权通道。
+  3. **阻塞 E 轨**:ADR-18 §1 已冻结 `IWindowStyleService` 契约,但 `src/` 下无实现类,组合根仍是 `throw NotYetDelivered("悬浮球窗口样式", "B 轨")`。
+  4. 组合根需把 `_localState` 注入提权子进程入口,保证子进程读到的仓库白名单根与父进程一致(ADR-14 / ADR-15 第 3 条)。
+- **改动内容**:
+  1. **`src/SmartDesktop.Core/Shell/RepositoryPathGuard.cs`**(新增,共 334 行):仓库白名单根校验。`TryValidateFileWithinWhitelist` / `TryValidateDirectoryWithinWhitelist` / `TryValidateFileName` 三个入口;白名单固定为 `<root>\links` 与 `<root>\files`,**根来自本地状态指针而非 payload**。与 `PublicDesktopPathGuard` 同构的 4 条防线:绝对路径、禁通配符、禁备用数据流、路径链禁重解析点。目录版允许等于白名单目录本身(D 轨正是往 `<root>\files` 根下搬),文件版不允许。
+  2. **`src/SmartDesktop.Core/Shell/ElevatedApplyRunner.cs`**:
+     - L242-L262:`ExecuteOperation` 由「单条判定」改为**按 op 三路分派**(`moveToLibrary` / `moveToFile` / `restoreToPublicDesktop`),未知 op 仍一律拒绝。
+     - L271-L310:`ExecuteMoveToLibrary` —— **语义与实现逐字保留**(删除语义、`targetName` 只作日志),未随本次改动。
+     - L313-L360:`ExecuteMoveToFile` 新增。源侧走 `PublicDesktopPathGuard`(5 条防线不变);目标侧走 `RepositoryPathGuard`;`targetDirectory` 缺失 / 白名单根读不到 / 目标在白名单外 / `targetName` 非纯文件名各自独立拒绝。真实目标 = `targetDirectory` + `targetName`。
+     - L370-L443:`ExecuteRestoreToPublicDesktop` 新增,严格按 ADR-19 决策 3~7:不接受 `targetDirectory`(指定即拒绝)、`targetName` 必须纯文件名、**校验方向相反**(源在仓库白名单根内而非公共桌面内)、同名已存在不覆盖且视为成功(幂等)、只复制不写任何 JSON。
+     - L448-L497:`MoveFileSafely` —— 同卷 `File.Move`,跨卷 `Microsoft.VisualBasic.FileIO.FileSystem.MoveFile`(7.6);异常后**回查源与目标的实际状态**再判定:源在 → 清残缺目标 + 判失败;源消失且目标完整 → 判成功;两者皆无 → 最高级别告警。绝不"搬一半丢一半"。
+     - L501-L520:`ResolveNonConflictingPath` —— 同名冲突加 ` (2)` / ` (3)` 后缀,与 D 轨 `TargetPathResolver` 约定一致。
+     - L570-L613:`ExecutionContext` —— 仓库根**惰性读取**,因此 `moveToLibrary` 在指针缺失时仍照常工作。
+     - L105 / L114:新增 `RunCore(payloadPath, localState, publicDesktopOverride)`,供测试注入临时公共桌面根,避免碰真实 `C:\Users\Public\Desktop`;`Run(string[])` / `Run(string)` 增加 `LocalStateStore?` 重载。
+  3. **`src/SmartDesktop.Core/Shell/WindowStyleService.cs`**(新增,共 160 行):`IWindowStyleService` 实现(ADR-18 §1,签名未改)。`IsWindow` 先验句柄 → 读 `GWL_EXSTYLE` → **按位或只追加不覆盖** → 写回 → **回读校验**目标位(因 `SetWindowLongPtr` 返回 0 既可能是失败也可能是原值为 0)→ `SetWindowPos(SWP_FRAMECHANGED | SWP_NOACTIVATE | ...)` 让样式立即生效(此步失败不推翻已成功的样式写入,只记日志)。32 位进程自动改用 `GetWindowLongW` / `SetWindowLongW`。class 顶部注明 MSDN 链接。
+  4. **`src/SmartDesktop.Core/Native/ShellConstants.cs`** L176-L208:新增 `GwlExStyle` / `WsExNoActivate` / `WsExToolWindow` / `SwpNoSize` / `SwpNoMove` / `SwpNoZOrder` / `SwpNoActivate` / `SwpFrameChanged` / `ErrorInvalidWindowHandle`,无魔法数字(8.5)。
+  5. **`src/SmartDesktop.Core/Native/ShellNativeMethods.cs`** L22-L25(MSDN 链接)与 L136-L192:新增 `IsWindow` / `GetWindowLongPtrW` / `SetWindowLongPtrW` / `GetWindowLongW` / `SetWindowLongW` / `SetWindowPos`,一律 `LibraryImport`(8.5)。
+  6. **`src/SmartDesktop.Core/Composition/CoreServiceProvider.cs`** L194:`IWindowStyleService` 由 `throw NotYetDelivered` 换成 `new WindowStyleService()`;L111-L120:新增 `RunElevatedApply(string[] args)`,把 `_localState` 注入提权子进程入口(App 层不得直接引用 `ElevatedApplyRunner`,8.4)。
+  7. **`tests/SmartDesktop.Core.Tests/Shell/ElevatedApplyRunnerTargetTests.cs`**(新增,共 522 行,21 用例):全部用**临时目录冒充公共桌面**,不碰真实公共桌面、不发起提权。覆盖 `moveToFile` 正常移动 / 同名冲突加后缀 / 目标在白名单外 / 目标为仓库根本身 / `targetDirectory` 缺失 / 白名单根读不到 / `targetName` 含目录分隔符 / 源不在公共桌面内;`restoreToPublicDesktop` 正常复制且原文件保留 / 同名幂等不覆盖 / 源在白名单外 / 源在公共桌面内 / 带 `targetDirectory` 被拒 / 5 种非法 `targetName`(`..\`、`..`、含分隔符、通配符、ADS)/ 白名单根读不到;外加未知 op 仍被拒、单项失败不阻断其余项。
+  8. **`tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs`** L89-L96 / L150-L158:因 `IWindowStyleService` 已交付,同步把两条"未交付"断言改为"已交付"(该文件归 A 轨,本次为**必要的连带修正**,已在此注明)。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **251 全绿**(基线 230 + 新增 21)。
+  - **真机探针**(`%TEMP%\sd-b-style`,仓库外、不提交):10/10 PASS。建真实 Win32 窗口验证扩展样式确实写入(`0x100` → `0x8000180`),`WS_EX_NOACTIVATE` 与 `WS_EX_TOOLWINDOW` 均置位;重复调用幂等且样式不丢;带 `WS_EX_APPWINDOW` 的窗口原有样式未被覆盖;空句柄与无效句柄均被拒并给出中文文案。
+  - **未做**:提权子进程删公共桌面项的真机 UAC 验收 —— 公共桌面当前非提权不可写(`touch` 探测 Permission denied),必须用户在场点 UAC,本轮未执行。
+- **回滚方式**:`git revert <hash>`。若需单独回滚某项:删除 `RepositoryPathGuard.cs` / `WindowStyleService.cs` / `ElevatedApplyRunnerTargetTests.cs` 三个新增文件;还原 `ElevatedApplyRunner.cs` L242-L613 为改动前的单条判定版本;`ShellConstants.cs` 删除 L176-L208;`ShellNativeMethods.cs` 删除 L136-L192;`CoreServiceProvider.cs` L194 改回 `throw NotYetDelivered("悬浮球窗口样式", "B 轨")` 并删除 L111-L120。
+- **注意事项**:
+  1. `moveToFile` 的目标目录必须**已存在**,子进程不创建目录 —— 凭空造目录会让"目标落在哪"变得不可预期。
+  2. `restoreToPublicDesktop` 的**校验方向与另两个 op 相反**,后续实现者不要误读成"所有 op 的源都得在公共桌面里"(ADR-19 决策 5)。
+  3. `isCommon = true` 由父进程收到成功结果后更新,属 C 轨职责,子进程只做文件复制、不写任何 JSON(ADR-19 决策 6)。
+  4. 未新增任何 op 取值;未改任何 Contracts 接口签名。
+
+---
+
 ### [E] 同步 main:端口与模型去重,改用 A2 冻结的正式契约
 
 - **提交**:与本条记录同一提交
