@@ -51,6 +51,8 @@
 | ADR-11 | Core 提供组合根,App 只依赖 Contracts + 组合根 | 原「App 不得引用 Core 实现类」缺合法装配路径,实现层无处安放 | 已定 |
 | ADR-12 | 桌面显示名允许重名,目录名必须唯一(冲突加序号) | 关闭 T-01,`Create` 需确定规则 | 已定 |
 | ADR-13 | `AppSettings` 补齐 6.4 的主题/界面语言/开机延迟三项字段 | 设置页需要落盘字段,避免 E 轨硬编码 | 已定 |
+| ADR-14 | 本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` + 独立字段 `systemDefaultDesktopPath` | R-01:仓库盘掉线读不到 settings 则无法回退;"恢复系统默认桌面"不能退到用户既有重定向 | 已定 |
+| ADR-15 | 提权 payload 增加目标目录与目标白名单 | 7.6 公共桌面普通文件迁往 files 现有 payload 表达不了 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -259,6 +261,7 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
   "rootPath": "D:\\SmartDesktop",
   "currentDesktopId": "d-0001",
   "originalDesktopPath": "C:\\Users\\Administrator\\Desktop",
+  "systemDefaultDesktopPath": "C:\\Users\\Administrator\\Desktop",
   "autoStartEnabled": true,
   "fallbackToOriginalDesktop": true,
   "floatingBall": {
@@ -273,7 +276,9 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 }
 ```
 
-- `originalDesktopPath`:**首次初始化时、任何切换发生之前**捕获的用户原始桌面路径。这是"恢复系统默认桌面"的唯一可靠依据——切换之后再读 `Environment.GetFolderPath(SpecialFolder.DesktopDirectory)` 只会拿到新路径。
+- `originalDesktopPath`:**首次初始化时、任何切换发生之前**捕获的用户原始桌面路径。语义是"回退到上次可用位置",**不是**"系统默认桌面"(ADR-14)。
+- `systemDefaultDesktopPath`:**系统默认桌面路径**,取 `%USERPROFILE%\Desktop`,**不随用户既有的桌面重定向而变**。"恢复系统默认桌面"与卸载还原(AC-06)只用它;若用户在装本程序前就已重定向过桌面,卸载后必须退到真正的系统默认,而不是他重定向到的目录(ADR-14)。
+- **本地状态指针**:`%LOCALAPPDATA%\SmartDesktop\state.json` 镜像上述关键字段(仓库盘掉线时 R-01 的回退依据,ADR-14)。`settings.json` 仍是权威源,指针只是离线备份。这是"恢复系统默认桌面"的唯一可靠依据——切换之后再读 `Environment.GetFolderPath(SpecialFolder.DesktopDirectory)` 只会拿到新路径。
 - `fallbackToOriginalDesktop`:健康检查发现仓库盘不可用时是否自动回退(默认开)。
 
 ### 3.5 存储约定
@@ -628,7 +633,8 @@ else:
 
 - 公共桌面目录 `C:\Users\Public\Desktop` 对普通用户**只读**,删除 / 移动其中文件需要管理员权限。
 - 提权实现:同一 exe 以 `--elevated-apply <payloadPath>` 重新启动并使用 `runas` 动词。
-  - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`
+  - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`。`op` 取值见 `ElevationOperationKinds`,新增取值必须走 ADR(ADR-15 已批准新增 `moveToFile` 与可选 `targetDirectory`)。
+- **目标白名单不来自 payload**:子进程从本地状态指针(ADR-14)读取仓库根目录,只允许目标落在 `<root>\files` 或 `<root>\links` 之下;payload 自带的 `targetDirectory` 必须落在该白名单内,否则拒绝(ADR-15)。
   - 子进程执行后写入 `payloadPath + ".result"`,父进程轮询读取并提示每项成功 / 失败。
   - 子进程必须做**参数校验**:只允许操作 payload 中明确列出的路径,且必须位于公共桌面目录内,防止被利用为任意文件提权工具。
 - 失败处理:某项失败(如文件被占用)→ 保留该项在公共桌面,报告给用户,不阻断其余项。
@@ -871,7 +877,8 @@ winget install JRSoftware.InnoSetup
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
 | **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
-| **B Shell 互操作** | `Core/Shell/**` | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录(ADR-15)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露 11 个契约接口) | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
+| **B Shell 互操作** | `Core/Shell/**`、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
@@ -900,6 +907,8 @@ E 轨道不必等 B / D 完成:用假实现先做界面与交互,最后联调。
 - 每个轨道提交前必须本地跑通:`dotnet build` 无错误、`dotnet test` 全绿(测试项目覆盖到的部分)。
 - UI 轨道额外要求:在 100% / 125% / 150% 缩放下检查悬浮球与主窗口布局无截断。
 
+---
+
 ### 9.5 测试代码归属(单一测试项目 + 按轨道子目录)
 
 Core 侧**共用一个测试项目** `tests/SmartDesktop.Core.Tests`(不按轨道拆 csproj),各轨通过**子目录**划分写入边界,避免同目录竞争:
@@ -918,6 +927,18 @@ Core 侧**共用一个测试项目** `tests/SmartDesktop.Core.Tests`(不按轨�
 2. `TempDirectory.cs` 等公共 helper 归 A 轨维护,其他轨**只读不改**;子目录命名空间可直接访问外层命名空间中的公共类型,无需额外 using。
 3. 其他轨若需要新增公共 helper,先请 A 轨添加,或走 ADR;不得直接改 A 轨的 helper 文件。
 4. 各轨测试只引用自己拥有的实现,跨轨依赖用假实现(fake)替代,不引入 Mock 框架到主工程(9.2)。
+
+### 9.6 共享工作区提交纪律
+
+各轨共用同一个工作目录,因此 **git 的暂存区(index)也是共享的**:任何不带路径限定的 `git commit` 都会把**别人已暂存的内容一起提交**。
+
+1. **禁止** `git add -A` / `git add .` / 不带路径的 `git commit`。
+2. 推荐做法:用**独立 worktree** 提交 —— `git worktree add --detach <独立目录> <基线commit>`,在独立目录里提交,完全不影响共享目录。
+3. 无法用 worktree 时,至少用路径限定提交:`git commit -m "..." -- <自己的文件路径>`。
+4. 提交前必查:`git diff --cached --name-status` 应只含自己的文件;若混入了他人内容,先 `git restore --staged <路径>` 取消暂存(不要动工作区文件)。
+5. 共享工作区里其他轨的**未跟踪**文件(例如 B 轨的 `Core/Shell/`、`tests/.../Shell/`)是刻意保留供各轨编译联调的,提交时不得误收。
+6. **禁止**对 `main` 执行 `reset` / `checkout --` / `restore` / `stash` 等会移动 `main` 指针或丢弃工作区改动的操作;`main` 只由验收方推进。
+7. 建分支前先确认基线:`git log --oneline -n 1 main`;若发现自己的分支落后于 main,先 rebase 或 merge main 再提交。
 
 ---
 
