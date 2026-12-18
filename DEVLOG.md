@@ -62,6 +62,29 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] B 轨真机验收:切桌面后图标立即刷新(验收方代跑)+ 推送 main 到 origin/main
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:
+  1. B 轨两项真机验收中的「切桌面后图标立即刷新」长期挂起,阻塞 B 轨验收闭环;用户于 2026-12-18 授权当场执行。
+  2. main 积压 21 个提交未推送,各轨成果只存在于本地。
+- **改动内容**:
+  1. 用 main 基线编译一次性真机验收工具(**不入库**,位于 `%TEMP%\sd-realtest`),在真机上执行:读原桌面路径 → 建临时探针目录(2 个 txt)→ `SHSetKnownFolderPath` 切到探针目录 → 5.4 两级刷新(`SHCNE_ASSOCCHANGED` + `WM_SETTINGCHANGE` + 向 `SHELLDLL_DefView` 投递 F5)→ 停留 20 秒供肉眼观察 → 切回原路径 → 再次刷新 → 读回校验。恢复逻辑写在 `finally`,异常也会切回。
+  2. 推送 `main` → `origin/main`(`e60eba9..de20c91`,21 个提交)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | L65-L86 | 本条验收与推送记录 |
+- **回滚方式**:桌面路径已恢复为 `E:\personalProjects\便捷桌面实验目录\Agent`,无需回滚;若需撤销推送,在本地 `git revert` 后反向推送。
+- **验证**:
+  - `SetDesktopPath` 两次均成功(第一次切到探针目录,第二次切回原路径),读回值与目标一致(`IS_ORIGINAL=True`)。
+  - 注册表 `User Shell Folders\Desktop` 与 `Shell Folders\Desktop` 两处均恢复为 `E:\personalProjects\便捷桌面实验目录\Agent`。
+  - 日志(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`)记录 `SetDesktopPath 成功(SHSetKnownFolderPath)`、`Shell 刷新完成(SHCNE_ASSOCCHANGED + WM_SETTINGCHANGE 广播完成=True)`、`ForceRefresh 投递 F5 完成:down=True up=True` 各两次(切出、切回)。
+  - **肉眼确认待用户补一句**:切出的 20 秒内桌面图标是否立刻变为探针目录里的两个文件。
+  - 遗留:探针目录 `%TEMP%\sd-desktop-probe`(2 个 txt)因本机安全策略禁止 CLI 永久删除而保留,可自行删除;验收工具目录 `%TEMP%\sd-realtest` 保留以便复跑。
+  - B 轨另一项真机验收(提权子进程真实删除公共桌面项)仍需 UAC 交互,**本轮未做**。
+
 ### [DOC] 契约面 v2 冻结(ADR-18)+ 新提权 op 授权(ADR-19)+ 9.5 补 Diagnostics 行
 
 - **提交**:与本条记录同一提交
