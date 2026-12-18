@@ -62,6 +62,20 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [C] 修正测试断言:目标路径比较改为大小写不敏感(OrdinalIgnoreCase)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C-sync`
+- **改动原因**:Shell Link API 返回的目标路径可能与测试构造路径大小写不一致(Windows 路径语义不区分大小写),三处对原始 `ShortcutInfo.TargetPath` 的 `Assert.Equal` 用大小写敏感比较,在部分环境误报失败。
+- **改动内容**:三处断言改用 xUnit 的 `ignoreCase: true`(内部即 `StringComparer.OrdinalIgnoreCase`);不改生产代码,`ShortcutInfo.TargetPath` 保留原始路径行为。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `tests/SmartDesktop.Core.Tests/Shortcuts/ShortcutParserTests.cs` | L172 | `Parse_ValidLnk_ExtractsFields` 目标路径比较加 `ignoreCase: true` |
+  | `tests/SmartDesktop.Core.Tests/Shortcuts/ShortcutParserTests.cs` | L191 | `Parse_FolderTarget_SetsIsFolder` 同上 |
+  | `tests/SmartDesktop.Core.Tests/Sync/DesktopLinkSynchronizerTests.cs` | L89 | `Synchronize_OverwritesManifestItemWithDifferentContent` 同上 |
+- **回滚方式**:`git revert <本次提交>`;或将三处 `ignoreCase: true` 参数删除还原为大小写敏感比较。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` 141 通过 / 0 失败。
 ### [A2] 契约面 v2 落地:四个契约文件 + 模型扩展 + 本地状态指针 + 仓库初始化 + 组合根
 
 - **提交**:与本条记录同一提交

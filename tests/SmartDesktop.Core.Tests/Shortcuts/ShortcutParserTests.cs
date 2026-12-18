@@ -169,7 +169,7 @@ public sealed class ShortcutParserTests
 
         ShortcutInfo info = _parser.Parse(lnk);
 
-        Assert.Equal(target, info.TargetPath);
+        Assert.Equal(target, info.TargetPath, ignoreCase: true);
         Assert.Equal("--foo", info.Arguments);
         Assert.Equal(dir.Root, info.WorkingDirectory);
         Assert.Equal("说明文字", info.Description);
@@ -188,6 +188,6 @@ public sealed class ShortcutParserTests
         ShortcutInfo info = _parser.Parse(lnk);
 
         Assert.True(info.IsFolder);
-        Assert.Equal(target, info.TargetPath);
+        Assert.Equal(target, info.TargetPath, ignoreCase: true);
     }
 }
