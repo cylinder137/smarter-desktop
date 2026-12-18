@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using SmartDesktop.Core.Contracts;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
 
@@ -199,7 +199,7 @@ public sealed class StartupService : IStartupService
                 }
 
                 var buffer = new StringBuilder(ShellConstants.PathBufferLength);
-                int hr = link.GetPath(buffer, buffer.Capacity, out _, ShellConstants.SlgpDefault);
+                int hr = link.GetPath(buffer, buffer.Capacity, 0, ShellConstants.SlgpDefault);
                 if (ShellHResult.Failed(hr))
                 {
                     ShellLog.Warn($"读取 .lnk 失败（GetPath）：{ShellHResult.Describe(hr)}");

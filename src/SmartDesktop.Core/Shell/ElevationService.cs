@@ -4,7 +4,7 @@ using System.Text;
 using System.Text.Json;
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Models;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Native;
 using SmartDesktop.Core.Storage;
 
 namespace SmartDesktop.Core.Shell;

@@ -1,4 +1,4 @@
-namespace SmartDesktop.Core.Shell.Native;
+namespace SmartDesktop.Core.Native;
 
 /// <summary>
 /// 本项目用到的 Known Folder ID（DESIGN.md 7.1.1）。

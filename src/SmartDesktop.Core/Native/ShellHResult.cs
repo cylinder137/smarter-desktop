@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace SmartDesktop.Core.Shell.Native;
+namespace SmartDesktop.Core.Native;
 
 /// <summary>
 /// HRESULT 检查与错误描述的公共helper（DESIGN.md 8.5：所有 HRESULT 必须检查）。

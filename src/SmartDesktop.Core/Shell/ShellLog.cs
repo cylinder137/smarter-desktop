@@ -1,6 +1,6 @@
 using System.Globalization;
 using System.Text;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
 
