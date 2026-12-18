@@ -6,7 +6,8 @@
 | 日期 | 2026-12-18 |
 | 提出方 | E 轨(UI) |
 | 相关章节 | DESIGN.md 2.2、4.2、4.3、4.5、5.2、6.2、6.3、6.4、7.2.5、7.5、8.4、8.5、8.8、9.1、9.2、9.6 |
-| 编号说明 | 起草时编号 ADR-014,与台账 ADR-14 / ADR-15 冲突,先改号 ADR-016;因验收方同日已提交并合入 main 的 **ADR-016(原生互操作层收敛)** 再次撞号,现由验收方统一裁决为 **ADR-017**。内容与 E 轨原稿一致,仅补入裁决章节 |
+| 编号说明 | 起草时编号为 ADR-014,与 0.3 台账已登记的 ADR-14(本地状态指针)/ ADR-15(提权 payload 目标目录与白名单)冲突,改号为 ADR-016;随后 DOC 轨登记 ADR-16(原生互操作层收敛),故**最终编号 ADR-017**。内容未变,仅同步 ADR-15 / ADR-16 与 A2 波次的最新结论 |
+| 待办 | 已由 DOC(验收方)补齐:0.3 台账已登记 ADR-17;契约面 v2 的增补见文末「验收方裁决」 |
 
 ---
 
@@ -24,7 +25,7 @@ E 轨按 9.2「Mock 掉 B / D 先行起步」开工后,逐条对照 6.2 / 6.3 / 
 
 | # | 缺口 | 界面依据 | E 轨临时端口 | 建议归属 |
 | --- | --- | --- | --- | --- |
-| G1 | 悬浮球追加 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` 无契约;8.5 要求 P/Invoke 集中在 `Core/Native/`,8.8 禁止 App 层裸 P/Invoke | 2.2 / 8.6 | `IWindowStyleService` | **B 轨**,新增 `Core/Contracts/IWindowStyleService.cs` |
+| G1 | 悬浮球追加 `WS_EX_NOACTIVATE \| WS_EX_TOOLWINDOW` 无契约;8.5 要求 P/Invoke 集中(ADR-16 已把位置统一为 `Core/Native/**`,由 B 轨维护),8.8 禁止 App 层裸 P/Invoke | 2.2 / 8.6 | `IWindowStyleService` | **B 轨**,新增 `Core/Contracts/IWindowStyleService.cs`,P/Invoke 声明置于 `Core/Native/**` |
 | G2 | 桌面链接清单(`shortcutIds`)只读不可写:`IDesktopService` 无 Set / Add | 6.2 编辑链接、6.2 拖拽、4.5 加入清单 | `IDesktopLinkEditor` | **D 轨**,实现置于 `Core/Desktops/**` |
 | G3 | 链接库条目治理缺口:重命名、通用项标记与查询、新建快捷方式、轻量对账;且 `LibraryItem` 无「是否通用」字段 | 6.3 行操作与工具栏、7.2.5 | `ILibraryItemEditor` | **C 轨**,实现置于 `Core/Sync/**`;`LibraryItem` 增 `isCommon` 字段需 A 轨同步 3.2 schema |
 | G4 | 仓库初始化(建 `links` / `files` / `.smartsd` 与初始 JSON)无契约;`IJsonStore` 属 `Core/Storage`,不是对外契约面 | 4.2 | `IRepositoryInitializer` | **A 轨或 D 轨**(需能写三份 JSON) |
@@ -59,76 +60,6 @@ E 轨按 9.2「Mock 掉 B / D 先行起步」开工后,逐条对照 6.2 / 6.3 / 
 | --- | --- | --- |
 | `IFileMigrationService.Execute` 按**每项的 `PlannedTargetPath`** 落盘,而不是统一落到 `TargetDirectory` | 向导步骤 2 的「回退到上一步」靠构造反向计划实现(4.7) | 4.3 / 7.6 |
 | `IDesktopService.SwitchTo` 成功后由实现方更新 `settings.currentDesktopId` 与 `desktops.json`(5.3 第 5 步) | 桌面页刷新后「当前桌面」指示条依赖它 | 5.3 |
-
----
-
-## 验收方裁决(2026-12-18)
-
-本 ADR 由 E 轨起草,由验收方裁决并登记台账。**结论:缺口清单全部受理,契约面从 v1 冻结到 v2。**
-
-### 逐条决定
-
-| # | 缺口 | 裁决 | 归属 |
-| --- | --- | --- | --- |
-| G1 | 悬浮球窗口样式无契约 | **新增契约** `IWindowStyleService`,实现放 `Core/Shell/` | B 轨 |
-| G2 | 桌面链接清单只读 | **不新增接口**,改为**扩充** `IDesktopService` 增加清单写入成员 | D 轨 |
-| G3 | 链接库条目治理 + 缺"通用"字段 | **新增契约** `ILibraryItemEditor`;`LibraryItem` 增 `isCommon` 字段并同步 3.2 schema | C 轨 / A2 轨(字段) |
-| G4 | 仓库初始化无契约 | **新增契约** `IRepositoryInitializer` | A2 轨 |
-| G5 | AppSettings 字段 | 按 ADR-13 补齐三项,**追加** `restoreLastDesktopOnStartup`、悬浮球位置(`monitorId` + 百分比偏移)两项 | A2 轨 |
-| G6 | 公共桌面"放回"无授权 op | **批准新增 op** `restoreToPublicDesktop`,与 `moveToLibrary` / `moveToFile` 并列;子进程仍受 ADR-15 源侧白名单约束 | B 轨 |
-| G7 | 旧桌面残留只有统计没有删除入口 | **不新增接口**:清理即"把旧桌面 .lnk 迁进 links(移动)",复用 `IFileMigrationService` 的逐项 `PlannedTargetPath` 语义,普通文件不动 | C / D 轨 |
-| G8 | 公共桌面普通文件迁移需提权 | 语义已由 ADR-15 关闭;契约面复用 `IFileMigrationService`,提权部分走 `IElevationService` | B + D 轨 |
-
-### 契约面 v2 新增/变更签名草案(由 A2 轨落地为真实文件)
-
-```csharp
-// B 轨实现:窗口样式(解决 G1;Core 不得引用 WPF,因此只暴露 Win32 语义)
-public interface IWindowStyleService
-{
-    void ApplyNoActivateToolWindow(IntPtr windowHandle);
-}
-
-// D 轨实现:桌面清单写入(解决 G2;扩充已冻结的 IDesktopService)
-public interface IDesktopService
-{
-    // …v1 既有 5 个成员不变…
-    void SetShortcutIds(string desktopId, IEnumerable<string> shortcutIds);
-    void AddShortcut(string desktopId, string shortcutId);
-}
-
-// C 轨实现:链接库条目治理(解决 G3)
-public interface ILibraryItemEditor
-{
-    LibraryItem Rename(string id, string displayName);
-    LibraryItem SetCommon(string id, bool isCommon);
-    LibraryItem CreateShortcut(string targetPath, string displayName);
-    IReadOnlyList<LibraryItem> Reconcile();
-}
-
-// A2 轨实现:仓库初始化(解决 G4)
-public interface IRepositoryInitializer
-{
-    RepositoryInitResult Initialize(string rootPath, CancellationToken ct);
-}
-```
-
-### E 轨两处实现假设:确认
-
-1. `IFileMigrationService.Execute` 按**每项的 `PlannedTargetPath`** 落盘,而不是统一落到 `TargetDirectory` —— **确认**,并写入 D 轨验收要求。
-2. `IDesktopService.SwitchTo` 成功后由实现方更新 `settings.currentDesktopId` 与 `desktops.json`(5.3 第 5 步)—— **确认**,并写入 D 轨验收要求。
-
-### 冻结与收口
-
-- Contracts **v2** 于本裁决起冻结;v1 的 11 个接口签名**保持不变**(只增不减不改),新增内容一律走新增接口或新增成员。
-- A2 轨按上述签名草案产出 `Core/Contracts/` 下的真实文件(9.1 归属),并同步 3.2 / 3.4 schema。
-- 契约补齐后,E 轨做一次收口提交:删除 `App/Ports/**` 中被替代的端口,改由 `AppServicesLoader` 从组合根反射装配(组合根加载契约见本 ADR 前一节)。
-- 组合根加载契约(类型全名、public 成员暴露方式、按接口类型匹配、缺项即报错、`--services` 覆盖入口)**确认有效**,A2 轨必须满足。
-
-### 影响
-
-- 依赖方向仍单向,无循环依赖;App 只依赖 Contracts + 组合根。
-- 本裁决**不修改** v1 的任何既有签名;新增接口与新增成员按 9.2 走"提出 → 通知 → 冻结新版本",本次即完成该流程。
-
 
 ## 备选方案与理由
 
