@@ -1,6 +1,7 @@
 using System.IO;
 using System.Reflection;
 using SmartDesktop.App.Ports;
+using SmartDesktop.App.Services;
 using SmartDesktop.Core.Contracts;
 
 namespace SmartDesktop.App.Composition;
@@ -69,6 +70,230 @@ public static class AppServicesLoader
             "程序还没准备好：负责读写磁盘和桌面的部分还没装上。" + Environment.NewLine +
             "（开发期可用 --services 指定假实现；正式运行需要 Core 组合根。）" + Environment.NewLine +
             (error ?? string.Empty));
+    }
+
+    /// <summary>
+    /// 启动期加载依赖：Core 路径改为<strong>延迟解析</strong>，未初始化或未交付都不再让进程退出。
+    /// </summary>
+    /// <param name="args">进程启动参数。</param>
+    /// <param name="windows">窗口显示控制端口（由 App 启动流程创建后传入）。</param>
+    /// <returns>装配完成的依赖；Core 路径下为 <see cref="LazyAppServices"/>。</returns>
+    /// <exception cref="AppServicesUnavailableException">
+    /// Core 组合根类型不存在或没有创建入口 —— 这两种情况连向导都跑不起来，必须报错。
+    /// </exception>
+    /// <remarks>
+    /// <para>
+    /// 与 <see cref="Load"/> 的区别：<see cref="Load"/> 在启动期一次性装配全部契约，
+    /// 任一契约取不到就抛异常；而初始化向导的第 1 步正是<strong>要建仓库</strong>，
+    /// 仓库不存在时需要仓库根目录的契约必然取不到，于是"没初始化 → 装不出依赖 → 进程退出 → 永远初始化不了"。
+    /// </para>
+    /// <para>
+    /// 本方法把失败点推迟到<strong>使用时</strong>：向导第 1 步建好仓库后，
+    /// 后续步骤再访问同一契约会自动重新解析并成功（解析失败不缓存）。
+    /// 取不到时仍抛面向用户的异常，不做静默降级（ADR-17）。
+    /// </para>
+    /// </remarks>
+    public static IAppServices LoadForStartup(string[] args, IWindowHost windows)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+
+        string? assemblyPath = ReadOption(args, ServicesOption);
+
+        if (!string.IsNullOrWhiteSpace(assemblyPath))
+        {
+            // 开发期假实现（9.2）：本身已是完整集合，只需替换窗口端口。
+            return WithWindowHost(LoadFromAssembly(assemblyPath!), windows);
+        }
+
+        Type? providerType = Type.GetType($"{CoreProviderTypeName}, SmartDesktop.Core", throwOnError: false);
+        if (providerType is null)
+        {
+            throw new AppServicesUnavailableException("程序还没准备好：负责读写磁盘和桌面的部分还没装上。");
+        }
+
+        object instance = CreateCoreProviderInstance(providerType)
+            ?? throw new AppServicesUnavailableException("程序还没准备好：负责读写磁盘和桌面的部分没有可用的创建入口。");
+
+        return new LazyAppServices(
+            contractType => ResolveFromCore(instance, contractType),
+            new FileSystemProbe(),
+            new ShellLauncherService(),
+            new FolderPickerService(),
+            new DialogService(),
+            new ElevationPayloadWriter(),
+            windows);
+    }
+
+    /// <summary>
+    /// 以提权子进程身份执行 payload（B 轨交付的 <c>CoreServiceProvider.RunElevatedApply</c>）。
+    /// </summary>
+    /// <param name="args">进程启动参数。</param>
+    /// <param name="exitCode">子进程退出码。</param>
+    /// <returns>是否成功进入子进程执行路径。</returns>
+    /// <remarks>
+    /// App 层不得直接引用 <c>ElevatedApplyRunner</c>（8.4），因此按方法名反射调用组合根入口。
+    /// 组合根自己注入本地状态指针，保证子进程读到的仓库白名单根与父进程一致（ADR-14 / ADR-15）。
+    /// </remarks>
+    public static bool TryRunElevatedApply(string[] args, out int exitCode)
+    {
+        ArgumentNullException.ThrowIfNull(args);
+
+        exitCode = 1;
+
+        Type? providerType = Type.GetType($"{CoreProviderTypeName}, SmartDesktop.Core", throwOnError: false);
+        if (providerType is null)
+        {
+            return false;
+        }
+
+        object? instance = CreateCoreProviderInstance(providerType);
+        if (instance is null)
+        {
+            return false;
+        }
+
+        MethodInfo? method = providerType.GetMethod(
+            "RunElevatedApply",
+            BindingFlags.Public | BindingFlags.Instance,
+            binder: null,
+            types: [typeof(string[])],
+            modifiers: null);
+
+        if (method is null || method.ReturnType != typeof(int))
+        {
+            return false;
+        }
+
+        try
+        {
+            exitCode = (int)method.Invoke(instance, [args])!;
+            return true;
+        }
+        catch (TargetInvocationException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>把依赖集合里的窗口端口替换为指定实现。</summary>
+    /// <param name="source">原依赖集合。</param>
+    /// <param name="windows">窗口显示控制端口。</param>
+    /// <returns>替换后的依赖集合。</returns>
+    public static IAppServices WithWindowHost(IAppServices source, IWindowHost windows)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(windows);
+
+        return new AppServices(
+            source.KnownFolders,
+            source.ShellRefresh,
+            source.ShortcutParser,
+            source.ShortcutScanner,
+            source.Library,
+            source.Desktops,
+            source.FileMigration,
+            source.Startup,
+            source.Health,
+            source.Elevation,
+            source.Settings,
+            source.WindowStyles,
+            source.DesktopLinks,
+            source.LibraryItems,
+            source.Repository,
+            source.FileSystem,
+            source.Shell,
+            source.FolderPicker,
+            source.Dialogs,
+            source.ElevationPayloads,
+            windows);
+    }
+
+    /// <summary>
+    /// 按契约接口类型向组合根取一个实现；取不到时抛面向用户的异常。
+    /// </summary>
+    /// <param name="instance">组合根实例。</param>
+    /// <param name="contractType">契约接口类型。</param>
+    /// <returns>契约实现。</returns>
+    /// <exception cref="AppServicesUnavailableException">组合根没有该契约，或该契约当前取不到。</exception>
+    /// <remarks>
+    /// 沿用 ADR-17 加载器契约：按<strong>接口类型</strong>匹配公开属性 / 字段 / 无参方法，
+    /// 不依赖成员名、不引用实现类。组合根抛出的异常已含面向用户的中文文案，这里只做解包与转译。
+    /// </remarks>
+    private static object ResolveFromCore(object instance, Type contractType)
+    {
+        const BindingFlags flags = BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+
+        Exception? lastError = null;
+
+        foreach (PropertyInfo property in instance.GetType().GetProperties(flags))
+        {
+            if (property.PropertyType != contractType
+                || property.GetIndexParameters().Length > 0
+                || !property.CanRead)
+            {
+                continue;
+            }
+
+            if (TryInvoke(() => property.GetValue(instance), out object? value, out lastError) && value is not null)
+            {
+                return value;
+            }
+        }
+
+        foreach (FieldInfo field in instance.GetType().GetFields(flags))
+        {
+            if (field.FieldType != contractType)
+            {
+                continue;
+            }
+
+            if (TryInvoke(() => field.GetValue(instance), out object? value, out lastError) && value is not null)
+            {
+                return value;
+            }
+        }
+
+        foreach (MethodInfo method in instance.GetType().GetMethods(flags))
+        {
+            if (method.ReturnType != contractType
+                || method.GetParameters().Length > 0
+                || method.IsSpecialName)
+            {
+                continue;
+            }
+
+            if (TryInvoke(() => method.Invoke(method.IsStatic ? null : instance, null), out object? value, out lastError)
+                && value is not null)
+            {
+                return value;
+            }
+        }
+
+        throw new AppServicesUnavailableException(
+            lastError?.Message ?? $"「{contractType.Name}」这项能力还没装上。");
+    }
+
+    private static bool TryInvoke(Func<object?> getter, out object? value, out Exception? error)
+    {
+        try
+        {
+            value = getter();
+            error = null;
+            return true;
+        }
+        catch (TargetInvocationException ex)
+        {
+            // 组合根抛出的异常已含面向用户的中文文案（ADR-17），解包后原样上抛。
+            value = null;
+            error = ex.InnerException ?? ex;
+            return false;
+        }
+        catch (Exception ex)
+        {
+            value = null;
+            error = ex;
+            return false;
+        }
     }
 
     /// <summary>读取命令行中某个选项的值。</summary>
@@ -160,8 +385,8 @@ public static class AppServicesLoader
         CollectByType(instance, slots);
 
         var missing = new List<string>();
-        IAppServices assembled = Assemble(slots, missing);
-        if (missing.Count > 0)
+        IAppServices? assembled = Assemble(slots, missing);
+        if (assembled is null || missing.Count > 0)
         {
             error = "Core 组合根缺少以下能力：" + string.Join("、", missing);
             return false;
@@ -243,9 +468,28 @@ public static class AppServicesLoader
         }
     }
 
-    private static IAppServices Assemble(Dictionary<Type, object> slots, List<string> missing)
+    /// <summary>
+    /// 把组合根取到的 Core 契约与 App 侧端口装配成 <see cref="IAppServices"/>。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 两类依赖来源不同：
+    /// </para>
+    /// <list type="bullet">
+    /// <item><description><strong>Core 契约</strong>（<c>SmartDesktop.Core.Contracts</c>）——必须来自组合根
+    /// （ADR-11：App 获取 Core 实现的唯一合法路径）。缺失即记入 <paramref name="missing"/>，不静默降级。</description></item>
+    /// <item><description><strong>App 侧端口</strong>（<c>SmartDesktop.App.Ports</c>）——实现本就在 App 层
+    /// （<c>App/Services/**</c>），组合根不提供也不该提供；由本方法直接构造。
+    /// 8.4 禁止的是 App 引用 <em>Core 内部实现类</em>，不禁止 App 构造自己的端口实现。</description></item>
+    /// </list>
+    /// <para>
+    /// <c>IDesktopLinkEditor</c> 的职责已由 ADR-18 §3 并入 <see cref="IDesktopService"/>，
+    /// 这里用 <see cref="DesktopLinkEditorAdapter"/> 转发，避免改动引用它的视图模型。
+    /// </para>
+    /// </remarks>
+    private static IAppServices? Assemble(Dictionary<Type, object> slots, List<string> missing)
     {
-        T Take<T>(string displayName)
+        T? Take<T>(string displayName)
             where T : class
         {
             if (slots.TryGetValue(typeof(T), out object? value) && value is T typed)
@@ -254,30 +498,53 @@ public static class AppServicesLoader
             }
 
             missing.Add(displayName);
-            return null!;
+            return null;
+        }
+
+        // 先全部取出再构造：AppServices 构造函数对每个参数做 ThrowIfNull，
+        // 若边取边构造，缺能力时会抛 ArgumentNullException，missing 列表永远走不到，
+        // 用户看到的是崩溃而不是"缺少以下能力"的提示。
+        IKnownFolderService? knownFolders = Take<IKnownFolderService>("已知文件夹读写");
+        IShellRefreshService? shellRefresh = Take<IShellRefreshService>("桌面刷新");
+        IShortcutParser? shortcutParser = Take<IShortcutParser>("快捷方式解析");
+        IShortcutScanner? shortcutScanner = Take<IShortcutScanner>("快捷方式扫描");
+        ILibraryService? library = Take<ILibraryService>("快捷方式仓库");
+        IDesktopService? desktops = Take<IDesktopService>("桌面管理");
+        IFileMigrationService? fileMigration = Take<IFileMigrationService>("文件搬迁");
+        IStartupService? startup = Take<IStartupService>("开机自启");
+        IHealthService? health = Take<IHealthService>("健康检查");
+        IElevationService? elevation = Take<IElevationService>("管理员授权");
+        ISettingsStore? settings = Take<ISettingsStore>("设置读写");
+        IWindowStyleService? windowStyles = Take<IWindowStyleService>("悬浮球窗口样式");
+        ILibraryItemEditor? libraryItems = Take<ILibraryItemEditor>("图标仓库治理");
+        IRepositoryInitializer? repository = Take<IRepositoryInitializer>("仓库初始化");
+
+        if (missing.Count > 0 || desktops is null)
+        {
+            return null;
         }
 
         return new AppServices(
-            Take<IKnownFolderService>("已知文件夹读写"),
-            Take<IShellRefreshService>("桌面刷新"),
-            Take<IShortcutParser>("快捷方式解析"),
-            Take<IShortcutScanner>("快捷方式扫描"),
-            Take<ILibraryService>("快捷方式仓库"),
-            Take<IDesktopService>("桌面管理"),
-            Take<IFileMigrationService>("文件搬迁"),
-            Take<IStartupService>("开机自启"),
-            Take<IHealthService>("健康检查"),
-            Take<IElevationService>("管理员授权"),
-            Take<ISettingsStore>("设置读写"),
-            Take<IWindowStyleService>("悬浮球窗口样式"),
-            Take<IDesktopLinkEditor>("桌面图标清单编辑"),
-            Take<ILibraryItemEditor>("图标仓库治理"),
-            Take<IRepositoryInitializer>("仓库初始化"),
-            Take<IFileSystemProbe>("磁盘探测"),
-            Take<IShellLauncher>("打开文件夹"),
-            Take<IFolderPicker>("文件夹选择"),
-            Take<IDialogService>("对话框"),
-            Take<IElevationPayloadWriter>("授权任务写盘"),
-            Take<IWindowHost>("窗口控制"));
+            knownFolders!,
+            shellRefresh!,
+            shortcutParser!,
+            shortcutScanner!,
+            library!,
+            desktops,
+            fileMigration!,
+            startup!,
+            health!,
+            elevation!,
+            settings!,
+            windowStyles!,
+            new DesktopLinkEditorAdapter(desktops),
+            libraryItems!,
+            repository!,
+            new FileSystemProbe(),
+            new ShellLauncherService(),
+            new FolderPickerService(),
+            new DialogService(),
+            new ElevationPayloadWriter(),
+            new WindowHost());
     }
 }

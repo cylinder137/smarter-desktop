@@ -62,6 +62,60 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 修复向导死锁：延迟解析 + 向导第 1 步解耦 + 提权子进程入口接线
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/E-ui`（基线 `main` @ `0ca5ccf`；已本地合入 `feature/B-shell` @ `0682114`，merge `413d33d`，**未推送**）
+- **改动原因**：
+  1. **死锁（首次启动进不了向导）**：未初始化 → 需要仓库根的契约取不到（`CoreServiceProvider.RequireRepositoryRoot()` 抛 `AppServicesUnavailableException("还没找到仓库位置，请先完成一次初始化。")`）→ 加载器 `TryAdd` 的 `catch (Exception) { return; }` 把异常吞成「组合根缺少以下能力」→ `App.OnStartup` 捕获后 `Shutdown()` → 向导永不可达 → 永远初始化不了。违反 4.1「首次启动进入向导」。
+  2. **即使加载器放行，第 1 步也会失败**：`ChooseRootStepViewModel` 无条件读 `Services.Settings`，而 `ISettingsStore` 工厂要 `RequireRepositoryRoot()`（`CoreServiceProvider.cs` L177-L180）。第 1 步本身就是「要建仓库」，设置却存放在仓库里。
+  3. **提权链路在真实进程里跑不通**：B 轨已交付 `CoreServiceProvider.RunElevatedApply(string[])`（B 轨报告明确「E 轨接线时用它」），但 App 侧 `--elevated-apply` 分支仍只弹窗说没接上。
+  4. **缺能力不做降级假实现**：契约面唯一未交付项 `ILibraryItemEditor`（组合根 L195 仍是 `throw NotYetDelivered("图标仓库治理", "C 轨")`）按验收方裁决**不在 E 侧做假实现**，改为产出 C 轨任务书（`.workbuddy/C轨任务书-ILibraryItemEditor.md`，不入库）。
+- **改动内容**：
+  1. **`LazyAppServices`（新增，共 202 行）**：实现 `IAppServices`。Core 契约属性在首次访问时经 `Func<Type, object>` 解析，**成功缓存、失败不缓存** —— 这是「向导第 1 步建好仓库后同一契约能重新解析成功」的关键；App 侧端口（`FileSystem` / `Shell` / `FolderPicker` / `Dialogs` / `ElevationPayloads` / `Windows`）构造期直接赋值；`DesktopLinks` 按需构造 `DesktopLinkEditorAdapter(Desktops)`；`CanResolve<T>()`（L164）供探测，不缓存失败、不抛异常。
+  2. **`AppServicesLoader`**：
+     - L96-L135：新增 `LoadForStartup(string[] args, IWindowHost windows)`，取代启动期 `Load` + `WithWindowHost`；Core 路径返回 `LazyAppServices`，`--services` 路径走 `WithWindowHost`；**仅**在组合根类型不存在或无创建入口时抛异常（未初始化不再是故障）。
+     - L137-L180：新增 `TryRunElevatedApply(string[] args, out int exitCode)`，按方法名反射调用 `CoreServiceProvider.RunElevatedApply(string[])`（App 不得引用 `ElevatedApplyRunner`，8.4）。
+     - L182-L220：`WithWindowHost` 由 `App.xaml.cs` 私有方法迁入。
+     - L222-L274：新增 `ResolveFromCore`，按**接口类型**遍历属性 / 字段 / 无参方法取值（ADR-17：不依赖成员名）。
+     - L276-L300：新增 `TryInvoke`，解包 `TargetInvocationException`，保留组合根面向用户的中文文案。
+     - 原 `Load(string[])`（L55）保留，供测试兼容。
+  3. **`App.xaml.cs`**：
+     - L44-L50：`--elevated-apply` 分支由「弹窗说没接上」改为 `TryRunElevatedApply` + `Shutdown(exitCode)`。
+     - L63-L70：`_windowHost` 提前创建，改用 `LoadForStartup(args, _windowHost)` 装配。
+     - L87-L88：**移除 `OnStartup` 中的 `ShowFloatingBall()`**（悬浮球与主窗口都依赖仓库根），改由启动流程后段创建。
+     - L123-L172：`RunStartupFlowAsync` 重构为「健康检查 → 未初始化则**先走向导**（此时不建悬浮球/主窗口）→ 重新检查 → 仍未初始化则提示并 `Shutdown()` → 已初始化才回退 / 建悬浮球 / 显示主窗口」。
+     - L177-L194：新增 `TryCheckHealthAsync`，`catch (AppServicesUnavailableException)` 返回 `null`（未初始化不是故障）。
+     - `ShowFloatingBall()` 增加 `_ballWindow is not null` 幂等守卫。
+  4. **`ChooseRootStepViewModel`**：
+     - L161-L173 / L175：新增 `TryReadSettings()` 与 `TryReadCurrentRootPath()`，`catch (AppServicesUnavailableException)` 返回 `null`，显式区分「还没有」与「读到了」。
+     - L83：`ApplyLoaded` 改用 `TryReadCurrentRootPath() ?? string.Empty`。
+     - L93-L155：`CommitAsync` 顺序调整为 校验路径 → `TryReadSettings()`（可空）→ 冲突判定仅在 `existing is not null` 时进行（否则交给 `RepositoryInitializer` 读本地状态指针判定）→ `Services.Repository.TryInitialize(...)` → **仓库建好后**才读 `Services.Settings.Current` 落盘 `RootPath` / `OriginalDesktopPath`。
+  5. **测试**：`LazyAppServicesTests`（新增，共 249 行，7 例）—— 取不到时仅在访问时抛、App 侧端口不依赖仓库、**失败不缓存故后续可成功**、成功会缓存、`DesktopLinks` 转发、`CanResolve` 不缓存失败，以及「未初始化下第 1 步仍能建仓库并落盘设置」。`FakeRepositoryInitializer` 新增 `Initialized` 事件（L754-L768），模拟「仓库建好后本地状态指针才有 rootPath」（ADR-14）。
+  6. **`DesktopLinkEditorAdapter`（新增，共 44 行）**：此前端口接线遗留的未提交文件，本次一并入库（`LazyAppServices.DesktopLinks` 依赖它）。
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Composition/LazyAppServices.cs` | 新增，共 202 行 | 延迟解析的 `IAppServices` |
+  | `src/SmartDesktop.App/Services/DesktopLinkEditorAdapter.cs` | 新增，共 44 行 | 端口接线遗留文件入库 |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | L96-L300 | 新增 `LoadForStartup` / `TryRunElevatedApply` / `WithWindowHost` / `ResolveFromCore` / `TryInvoke` |
+  | `src/SmartDesktop.App/App.xaml.cs` | L44-L50、L63-L70、L87-L88、L123-L194 | 提权入口接线、延迟加载、悬浮球延后创建、`TryCheckHealthAsync` |
+  | `src/SmartDesktop.App/ViewModels/Wizard/ChooseRootStepViewModel.cs` | L83、L93-L155、L161-L175 | 第 1 步与「仓库是否存在」解耦 |
+  | `tests/SmartDesktop.App.Tests/LazyAppServicesTests.cs` | 新增，共 249 行 | 7 例延迟解析不变量 |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L754-L768 | `FakeRepositoryInitializer.Initialized` 事件 |
+- **回滚方式**：`git revert <hash>`。若需单独回滚：删除 `LazyAppServices.cs` / `DesktopLinkEditorAdapter.cs` / `LazyAppServicesTests.cs` 三个新增文件；`AppServicesLoader.cs` 删除 L96-L300 的五个新成员并还原 L388-L548 的装配分支；`App.xaml.cs` 还原 L44-L50 为原弹窗分支、恢复 `OnStartup` 中的 `ShowFloatingBall()`、还原 L123-L194 为原 `RunStartupFlowAsync`；`ChooseRootStepViewModel.cs` 还原 L83 / L93-L175 为无条件读 `Services.Settings` 的原实现；`FakeServices.cs` 删除 L754-L768。
+- **验证**：
+  - `dotnet build SmartDesktop.sln`：**0 错误 0 警告**。
+  - `dotnet test SmartDesktop.sln`：App **63 通过 / 0 失败**（基线 56 + 新增 7）；Core **251 通过 / 0 失败**（B 轨基线，未回退）。
+- **注意事项**：
+  1. **未推送**（未获授权）。本分支基于 `main` @ `0ca5ccf` + B-shell `0682114`（本地 merge `413d33d`）；B 轨此后已把 `0682114` 与三条真机验收提交推进进 `main`（现 `66b643a`，领先 `origin/main` 15 个提交、同样未推送），本分支尚未合入这三条（它们只改 DEVLOG）。
+  2. **UAC 真机验收已由 B 轨在 `main` 上完成**：`dd4704a`（提权子进程删公共桌面项 15/15 通过）→ `bde86ab`（UAC 弹窗交互确认）→ `66b643a`（R-03 取消路径通过，9.1 与 R-03 全部签收）。本条记录撰写时该结论尚未进入本分支，故正文按当时状态描述。
+  3. `ILibraryItemEditor` 仍无实现：链接库页 6 处、桌面页 2 处、向导第 4 步 1 处调用在真实组合根下会抛「图标仓库治理这项能力还没装上」。任务书已产出，待 C 轨交付。
+  4. 延迟解析**不得**改为「启动期一次性解析」：失败不缓存是向导能走通的前提。
+  5. F 轨（打包安装）按验收方要求继续暂缓。
+
+---
+
 ### [B] 补齐子进程 moveToFile / restoreToPublicDesktop + 交付 IWindowStyleService
 
 - **提交**:与本条记录同一提交

@@ -751,6 +751,9 @@ public sealed class FakeRepositoryInitializer : IRepositoryInitializer
 
     public string? LastRootPath { get; private set; }
 
+    /// <summary>初始化成功后触发；用于模拟"仓库建好后本地状态指针才有 rootPath"（ADR-14）。</summary>
+    public event Action? Initialized;
+
     public bool TryInitialize(string rootPath, out string? error)
     {
         LastRootPath = rootPath;
@@ -760,6 +763,8 @@ public sealed class FakeRepositoryInitializer : IRepositoryInitializer
             error = Error ?? "初始化失败";
             return false;
         }
+
+        Initialized?.Invoke();
 
         error = null;
         return true;
