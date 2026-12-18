@@ -62,6 +62,84 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [C] C2:删除 C 轨重复 COM 声明,改用 Core/Native 唯一声明(ADR-16)
+
+> **本条由 B 轨代做,分支 `feature/C2-native` 为草案,未经 C 轨确认前不推进 `main`。**
+> 文件归属仍是 C 轨(`Core/Shortcuts/**`),B 轨只做可行性验证与草案,最终由 C 轨/验收方决定是否采纳。
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C2-native`(基线 `feature/B-native` = `b07bebb`)
+- **改动原因**:ADR-16 决策 2 —— 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`,
+  改用 `Core/Native` 中的唯一声明,消除同一程序集内两份漂移的 `IShellLinkW` / `IPersistFile`
+  (C 轨那份方法返回 `void`,COM 失败以异常冒出,调用方无法显式判 HRESULT)。
+  完成后 DESIGN.md 8.5「同一程序集内不得出现第二份同名 COM 接口声明」才真正满足。
+- **改动内容**:
+  1. 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`(含 `ShellLinkIds`、`ShellLinkConstants` 与两份接口声明)。
+  2. `ShortcutParser` 改用 `ShellLinkInterop.CreateShellLink()` + `ComApartment`(不再自行
+     `Type.GetTypeFromCLSID` + `Activator.CreateInstance`),常量改取 `ShellConstants.StgmRead` / `SlgpRawPath`。
+  3. `IPersistFile.Load`、`GetPath` / `GetArguments` / `GetWorkingDirectory` / `GetDescription` /
+     `GetIconLocation` **全部显式判 HRESULT**,失败抛面向用户的中文 `InvalidOperationException`
+     (8.5:技术细节只写日志/异常内嵌 HRESULT 描述)。行为变化:损坏或非标准 .lnk 由「不可预期的
+     `COMException`」变为「可判定的失败」,`ReadString` 签名由 `Action` 改为 `Func<..., int>`。
+  4. `GetPath` 第三参数由 `IntPtr.Zero` 改为 `0`(对齐 `Core/Native` 的 `nint pfd` 签名)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shortcuts/Native/ShellLinkInterop.cs` | 全文 104 行 | 删除 |
+  | `src/SmartDesktop.Core/Shortcuts/ShortcutParser.cs` | L1-L4 | `using` 改 `SmartDesktop.Core.Native`,去掉不再需要的 `System.Runtime.InteropServices` |
+  | 同上 | L60-L67 | 改用 `ComApartment` + `CreateShellLink()`,`Load` 显式判 HRESULT |
+  | 同上 | L212-L221 | `ReadString` 改 `Func<StringBuilder,int,int>` 并判 HRESULT |
+  | 同上 | L224-L233 | `ReadIconLocation` 判 HRESULT |
+  | 同上 | 原 L206-L215 | 删除私有 `CreateShellLink()` |
+- **回滚方式**:`git revert <本提交>`,或直接丢弃分支 `feature/C2-native`。不涉及任何已冻结接口。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **146 全绿**(C 轨 `ShortcutParserTests` /
+  `ShortcutScannerTests` / `DesktopLinkSynchronizerTests` 均通过 —— 测试用 `LnkFixture`(WScript.Shell)
+  造 .lnk,不依赖被删除的声明)。程序集内 `IShellLinkW` / `IPersistFile` 声明各只剩 1 处。
+
+### [B] B2:原生互操作层收敛到 Core/Native(ADR-16)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-native`(基线 `main` = `6ef7061`)
+- **改动原因**:B 轨验收阻塞项 1 —— DESIGN.md 8.5 现要求所有 P/Invoke 与 COM 声明集中在
+  `SmartDesktop.Core/Native/`,且**同一程序集内不得出现第二份同名 COM 接口声明**;
+  B 轨原实现放在 `Core/Shell/Native/`,与 C 轨的 `Core/Shortcuts/Native/ShellLinkInterop.cs`
+  构成两份漂移的 `IShellLinkW` / `IPersistFile`。按 ADR-16 的分工,本条只做 **B2**
+  (迁移 + 收敛声明),**C2**(删除 C 轨那份、改用唯一声明)由 C 轨执行。
+- **改动内容**:
+  1. `Core/Shell/Native/*` 整体 `git mv` 到 `Core/Native/*`,命名空间
+     `SmartDesktop.Core.Shell.Native` → `SmartDesktop.Core.Native`;B 轨 7 个实现文件同步改 `using`。
+  2. `IShellLinkW.GetPath` 第三参数由 `out Win32FindDataW` 改为 `nint pfd`(调用方传 `0`)。
+     原签名无法传 NULL,而 MSDN 允许 `pfd` 为 NULL,C 轨解析路径正需要传 NULL;
+     随之删除无人使用的 `Win32FindDataW` 结构体(592 字节,误用风险大于保留价值)。
+  3. `GetHotkey` / `SetHotkey` 的 `short` 改为 `ushort`(MSDN 签名是 `WORD`,原声明与 C 轨声明漂移)。
+  4. `IPersistFile.GetClassID` 由 `void` 改为 `[PreserveSig] int`(ADR-16:COM 方法一律返回 HRESULT,
+     由调用方显式判负,不依赖运行时隐式异常转换)。
+  5. `ShellConstants` 补 `SlgpRawPath`(C 轨解析需要),供 C2 直接复用,不必再自带常量类。
+  6. 新增 `tests/.../Shell/ShellLinkInteropTests.cs`:5 个用例,在**临时目录**内做 .lnk 往返,
+     覆盖上面第 2/3/4 点的封送正确性(含 `pfd=0`、热键 `0xFFFF` 的 WORD 语义、`Load` 失败返回 HRESULT)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Native/KnownFolderIds.cs` | 全文 | 自 `Shell/Native/` 迁入,改命名空间 |
+  | `src/SmartDesktop.Core/Native/ShellConstants.cs` | L146-L152 | 迁入 + 新增 `SlgpRawPath` |
+  | `src/SmartDesktop.Core/Native/ShellHResult.cs` | L3 | 迁入,改命名空间 |
+  | `src/SmartDesktop.Core/Native/ShellLinkInterop.cs` | L50 | `GetPath` 第三参数改 `nint pfd` |
+  | 同上 | L111 / L117 | `GetHotkey` / `SetHotkey` 改 `ushort` |
+  | 同上 | L180 | `GetClassID` 改 `[PreserveSig] int` |
+  | 同上 | 原 L214-L255 | 删除 `Win32FindDataW` 结构体 |
+  | `src/SmartDesktop.Core/Native/ShellNativeMethods.cs` | L6 | 迁入 + 注释路径改为 `Core/Native/` |
+  | `src/SmartDesktop.Core/Shell/{ElevatedApplyRunner,ElevationService,KnownFolderService,ShellLog,ShellNotifier,ShellRefreshService}.cs` | 各 L2-L7 | `using` 改 `SmartDesktop.Core.Native` |
+  | `src/SmartDesktop.Core/Shell/StartupService.cs` | L202 | `GetPath(..., out _, ...)` → `GetPath(..., 0, ...)` |
+  | `tests/SmartDesktop.Core.Tests/Shell/ShellLinkInteropTests.cs` | 全文 161 行 | 新增 |
+- **回滚方式**:`git revert <本提交>`(目录移动是 `git mv`,revert 会还原为 `Core/Shell/Native/`);
+  或直接丢弃分支 `feature/B-native`。本提交不触碰任何已冻结接口与 C 轨文件。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **146 全绿**(迁移前基线 141 + 新增 5)。
+  新增用例真机创建 `ShellLink` COM 对象,但只读写 `%TEMP%\smartdesktop-tests\<guid>` 下的 .lnk,
+  不触碰真实桌面、启动文件夹与注册表。
+- **未做(需 C 轨执行 C2)**:`Core/Shortcuts/Native/ShellLinkInterop.cs` 仍在,C 轨的 `ShortcutParser`
+  仍用 `void` 版声明(失败以异常冒出)。删除该文件并改用 `Core/Native` 唯一声明后,
+  8.5「同一程序集不得出现第二份同名 COM 接口」才真正满足。
+
 ### [DOC] D 轨任务书下发
 
 - **提交**:与本条记录同一提交

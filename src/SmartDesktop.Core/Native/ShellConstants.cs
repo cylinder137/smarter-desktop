@@ -1,4 +1,4 @@
-namespace SmartDesktop.Core.Shell.Native;
+namespace SmartDesktop.Core.Native;
 
 /// <summary>
 /// Shell 互操作用到的全部 Win32 / Shell / COM 常量（DESIGN.md 8.5：禁止魔法数字）。
@@ -144,6 +144,12 @@ internal static class ShellConstants
 
     /// <summary>SLGP_DEFAULT：<c>GetPath</c> 返回解析后的目标路径。</summary>
     public const uint SlgpDefault = 0x00000000;
+
+    /// <summary>
+    /// SLGP_RAWPATH：<c>GetPath</c> 返回 .lnk 里存的原始目标字符串，不做环境变量展开与
+    /// 相对路径解析，交由调用方的规范化层统一处理（DESIGN.md 7.3.1）。
+    /// </summary>
+    public const uint SlgpRawPath = 0x00000004;
 
     /// <summary>SW_SHOWNORMAL：普通窗口显示。</summary>
     public const int SwShowNormal = 1;

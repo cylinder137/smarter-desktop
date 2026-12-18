@@ -1,7 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace SmartDesktop.Core.Shell.Native;
+namespace SmartDesktop.Core.Native;
 
 /// <summary>
 /// <c>IShellLinkW</c> / <c>IPersistFile</c> 的显式 COM 声明，以及 <c>ShellLink</c> 对象的创建入口
@@ -14,13 +14,17 @@ namespace SmartDesktop.Core.Shell.Native;
 /// <list type="bullet">
 /// <item><description>IShellLinkW：https://learn.microsoft.com/windows/win32/api/shobjidl_core/nn-shobjidl_core-ishelllinkw</description></item>
 /// <item><description>IPersistFile：https://learn.microsoft.com/windows/win32/api/objidl/nn-objidl-ipersistfile</description></item>
-/// <item><description>WIN32_FIND_DATAW：https://learn.microsoft.com/windows/win32/api/minwinbase/ns-minwinbase-win32_find_dataw</description></item>
 /// <item><description>CLSID_ShellLink：https://learn.microsoft.com/windows/win32/shell/links#creating-a-shortcut</description></item>
 /// </list>
 /// <para>
 /// 方法顺序必须与 COM vtable 顺序完全一致，因此这里逐个保留 <c>[PreserveSig]</c> 并返回
 /// <c>HRESULT</c> 原始值，由调用方显式检查（8.5）。只声明本项目用得到的成员，
 /// 但**占位成员不可省略**——vtable 靠顺序绑定，缺一个方法后面的全部错位。
+/// </para>
+/// <para>
+/// 本文件是本程序集内 <c>IShellLinkW</c> / <c>IPersistFile</c> 的**唯一**声明
+/// （ADR-16：同一程序集不得出现第二份同名 COM 接口）。B 轨维护，B/C 两轨的 .lnk
+/// 读写都从这里取声明；任何轨道需要新增成员，都必须改这里而不是另起一份。
 /// </para>
 /// </remarks>
 internal static class ShellLinkInterop
@@ -37,14 +41,16 @@ internal static class ShellLinkInterop
         /// <summary>读取目标路径。</summary>
         /// <param name="pszFile">输出缓冲区。</param>
         /// <param name="cch">缓冲区字符数。</param>
-        /// <param name="pfd">可选的 <c>WIN32_FIND_DATAW</c>。</param>
+        /// <param name="pfd">
+        /// 可选的 <c>WIN32_FIND_DATAW*</c>；本项目不关心文件属性，调用方一律传 <c>0</c>（NULL）。
+        /// </param>
         /// <param name="fFlags">SLGP_*。</param>
         /// <returns>HRESULT。</returns>
         [PreserveSig]
         int GetPath(
             [Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile,
             int cch,
-            out Win32FindDataW pfd,
+            nint pfd,
             uint fFlags);
 
         /// <summary>读取目标的 PIDL（本项目未使用，仅占位）。</summary>
@@ -99,16 +105,16 @@ internal static class ShellLinkInterop
         int SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
 
         /// <summary>读取热键（本项目未使用，仅占位）。</summary>
-        /// <param name="pwHotkey">输出热键。</param>
+        /// <param name="pwHotkey">输出热键（<c>WORD</c>）。</param>
         /// <returns>HRESULT。</returns>
         [PreserveSig]
-        int GetHotkey(out short pwHotkey);
+        int GetHotkey(out ushort pwHotkey);
 
         /// <summary>设置热键（本项目未使用，仅占位）。</summary>
-        /// <param name="wHotkey">热键。</param>
+        /// <param name="wHotkey">热键（<c>WORD</c>）。</param>
         /// <returns>HRESULT。</returns>
         [PreserveSig]
-        int SetHotkey(short wHotkey);
+        int SetHotkey(ushort wHotkey);
 
         /// <summary>读取显示方式。</summary>
         /// <param name="piShowCmd">输出 SW_*。</param>
@@ -167,9 +173,11 @@ internal static class ShellLinkInterop
     [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     internal interface IPersistFile
     {
-        /// <summary>读取类 ID。</summary>
+        /// <summary>读取类 ID（继承自 <c>IPersist</c>，本项目未使用，仅占位）。</summary>
         /// <param name="pClassID">输出类 ID。</param>
-        void GetClassID(out Guid pClassID);
+        /// <returns>HRESULT。</returns>
+        [PreserveSig]
+        int GetClassID(out Guid pClassID);
 
         /// <summary>对象是否有未保存的修改。</summary>
         /// <returns><c>S_OK</c> 表示有修改；<c>S_FALSE</c> 表示没有。</returns>
@@ -201,49 +209,6 @@ internal static class ShellLinkInterop
         /// <returns>HRESULT。</returns>
         [PreserveSig]
         int GetCurFileName([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
-    }
-
-    /// <summary>
-    /// <c>WIN32_FIND_DATAW</c>：<c>IShellLinkW.GetPath</c> 的附带输出，本项目只读取、不使用其内容。
-    /// </summary>
-    /// <remarks>
-    /// 保留完整布局（592 字节）是为了让封送层按真实结构体大小分配内存；
-    /// 只声明部分字段会导致缓冲区越界。
-    /// </remarks>
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    internal struct Win32FindDataW
-    {
-        /// <summary>文件属性。</summary>
-        public uint FileAttributes;
-
-        /// <summary>创建时间。</summary>
-        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
-
-        /// <summary>最后访问时间。</summary>
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
-
-        /// <summary>最后写入时间。</summary>
-        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
-
-        /// <summary>文件大小高 32 位。</summary>
-        public uint FileSizeHigh;
-
-        /// <summary>文件大小低 32 位。</summary>
-        public uint FileSizeLow;
-
-        /// <summary>保留字段 0。</summary>
-        public uint Reserved0;
-
-        /// <summary>保留字段 1。</summary>
-        public uint Reserved1;
-
-        /// <summary>文件名（MAX_PATH）。</summary>
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 260)]
-        public string FileName;
-
-        /// <summary>8.3 短文件名。</summary>
-        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 14)]
-        public string AlternateFileName;
     }
 
     /// <summary>

@@ -1,5 +1,5 @@
 using System.Runtime.InteropServices;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
 
