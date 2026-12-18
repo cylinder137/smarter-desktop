@@ -37,4 +37,14 @@ public interface IDesktopService
     /// <param name="error">失败时给出面向用户的中文错误文案，成功时为 <see langword="null"/>。</param>
     /// <returns>是否切换成功；失败时保持旧桌面路径不变。</returns>
     bool SwitchTo(string desktopId, out string? error);
+
+    /// <summary>用给定集合整体替换某个桌面的链接清单。</summary>
+    /// <param name="desktopId">桌面 id。</param>
+    /// <param name="shortcutIds">新的链接库条目 id 集合。</param>
+    void SetShortcutIds(string desktopId, IReadOnlyCollection<string> shortcutIds);
+
+    /// <summary>把若干链接库条目加入某个桌面的清单（已存在则忽略）。</summary>
+    /// <param name="desktopId">桌面 id。</param>
+    /// <param name="shortcutIds">待加入的链接库条目 id 集合。</param>
+    void AddShortcuts(string desktopId, IReadOnlyCollection<string> shortcutIds);
 }

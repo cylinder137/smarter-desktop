@@ -1,4 +1,5 @@
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Models;
 
 namespace SmartDesktop.Core.Storage;
@@ -15,21 +16,24 @@ public sealed class SettingsStore : ISettingsStore
 {
     private readonly IJsonStore _store;
     private readonly string _settingsPath;
+    private readonly LocalStateStore? _localState;
     private readonly object _sync = new();
     private AppSettings _current;
 
     /// <summary>构造设置存储并加载一次。</summary>
     /// <param name="store">JSON 存储。</param>
     /// <param name="settingsPath"><c>settings.json</c> 绝对路径。</param>
+    /// <param name="localState">本地状态指针；保存后用它刷新指针（ADR-14），可为 <see langword="null"/>。</param>
     /// <exception cref="ArgumentNullException"><paramref name="store"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="ArgumentException"><paramref name="settingsPath"/> 为空。</exception>
-    public SettingsStore(IJsonStore store, string settingsPath)
+    public SettingsStore(IJsonStore store, string settingsPath, LocalStateStore? localState = null)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentException.ThrowIfNullOrWhiteSpace(settingsPath);
 
         _store = store;
         _settingsPath = settingsPath;
+        _localState = localState;
 
         JsonLoadResult<AppSettings> result = store.Load<AppSettings>(settingsPath);
         LoadStatus = result.Status;
@@ -60,6 +64,21 @@ public sealed class SettingsStore : ISettingsStore
         {
             _store.Save(_settingsPath, settings);
             _current = settings;
+        }
+
+        if (_localState is null)
+        {
+            return;
+        }
+
+        try
+        {
+            _localState.UpdateFrom(settings);
+        }
+        catch (Exception ex)
+        {
+            // 指针只是兜底副本，写不进去不影响主流程，只记日志（7.7）。
+            AppLog.Error(AppLogCategories.Storage, "刷新本地状态指针失败。", ex);
         }
     }
 }

@@ -1,0 +1,161 @@
+using System.Reflection;
+using SmartDesktop.Core.Composition;
+using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Storage;
+
+namespace SmartDesktop.Core.Tests.Storage;
+
+/// <summary>
+/// 组合根测试（DESIGN.md 8.4、ADR-11、ADR-17 的组合根加载器契约）。
+/// </summary>
+/// <remarks>
+/// 按 9.5，Core 侧测试只允许放在 <c>Storage/</c> 与 <c>Models/</c> 两个子目录下，
+/// 因此组合根的测试暂放 <c>Storage/</c>；建议 DOC 轨在 9.5 表补一行 <c>Composition/</c>。
+/// </remarks>
+public sealed class CoreServiceProviderTests
+{
+    private static readonly Type[] ContractSurface =
+    [
+        typeof(IKnownFolderService),
+        typeof(IShellRefreshService),
+        typeof(IShortcutParser),
+        typeof(IShortcutScanner),
+        typeof(ILibraryService),
+        typeof(IDesktopService),
+        typeof(IFileMigrationService),
+        typeof(IStartupService),
+        typeof(IHealthService),
+        typeof(IElevationService),
+        typeof(ISettingsStore),
+        typeof(IWindowStyleService),
+        typeof(ILibraryItemEditor),
+        typeof(IRepositoryInitializer),
+    ];
+
+    [Fact]
+    public void 类型全名与无参构造符合加载器契约()
+    {
+        Type? type = Type.GetType("SmartDesktop.Core.Composition.CoreServiceProvider, SmartDesktop.Core", throwOnError: false);
+
+        Assert.NotNull(type);
+        Assert.NotNull(type!.GetConstructor(Type.EmptyTypes));
+    }
+
+    [Fact]
+    public void 公开成员只暴露契约接口()
+    {
+        using var dir = new TempDirectory();
+        var provider = CreateProvider(dir);
+
+        PropertyInfo[] properties = provider.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance);
+        Assert.NotEmpty(properties);
+
+        foreach (PropertyInfo property in properties)
+        {
+            Assert.True(property.PropertyType.IsInterface, $"{property.Name} 的类型不是接口");
+            Assert.Equal("SmartDesktop.Core.Contracts", property.PropertyType.Namespace);
+        }
+
+        foreach (Type contract in ContractSurface)
+        {
+            Assert.Contains(properties, p => p.PropertyType == contract);
+        }
+    }
+
+    [Fact]
+    public void 有仓库根时能解析已交付的契约()
+    {
+        using var dir = new TempDirectory();
+        var provider = CreateProvider(dir);
+
+        Assert.NotNull(provider.KnownFolders);
+        Assert.NotNull(provider.ShellRefresh);
+        Assert.NotNull(provider.ShortcutParsing);
+        Assert.NotNull(provider.ShortcutScanning);
+        Assert.NotNull(provider.Library);
+        Assert.NotNull(provider.Startup);
+        Assert.NotNull(provider.Health);
+        Assert.NotNull(provider.Elevation);
+        Assert.NotNull(provider.Settings);
+        Assert.NotNull(provider.RepositoryInitialization);
+    }
+
+    [Fact]
+    public void 未交付的契约抛面向用户的异常()
+    {
+        using var dir = new TempDirectory();
+        var provider = CreateProvider(dir);
+
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.Desktops; });
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.FileMigration; });
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.WindowStyle; });
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.LibraryItemEditor; });
+    }
+
+    [Fact]
+    public void 宿主注入的实现优先于内置实现()
+    {
+        using var dir = new TempDirectory();
+        var stub = new StubWindowStyleService();
+        var overrides = new Dictionary<Type, object> { [typeof(IWindowStyleService)] = stub };
+
+        var provider = new CoreServiceProvider(dir.Combine("repo"), overrides, null, new LocalStateStore(dir.Combine("state.json")));
+
+        Assert.Same(stub, provider.WindowStyle);
+    }
+
+    [Fact]
+    public void 仓库位置未知时需要仓库的契约抛异常()
+    {
+        using var dir = new TempDirectory();
+        var provider = new CoreServiceProvider(null, null, null, new LocalStateStore(dir.Combine("missing.json")));
+
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.Settings; });
+    }
+
+    [Fact]
+    public void 按加载器契约反射取值能拿到契约()
+    {
+        using var dir = new TempDirectory();
+        var provider = CreateProvider(dir);
+
+        var slots = new Dictionary<Type, object>();
+        foreach (PropertyInfo property in provider.GetType().GetProperties(BindingFlags.Public | BindingFlags.Instance))
+        {
+            object? value;
+            try
+            {
+                value = property.GetValue(provider);
+            }
+            catch (Exception)
+            {
+                continue;
+            }
+
+            if (value is not null && !slots.ContainsKey(property.PropertyType))
+            {
+                slots[property.PropertyType] = value;
+            }
+        }
+
+        Assert.True(slots.ContainsKey(typeof(IKnownFolderService)));
+        Assert.True(slots.ContainsKey(typeof(ISettingsStore)));
+        Assert.True(slots.ContainsKey(typeof(IRepositoryInitializer)));
+
+        // 未交付的能力按"缺项"处理，不静默降级。
+        Assert.False(slots.ContainsKey(typeof(IDesktopService)));
+        Assert.False(slots.ContainsKey(typeof(IWindowStyleService)));
+    }
+
+    private static CoreServiceProvider CreateProvider(TempDirectory dir) =>
+        new(dir.Combine("repo"), null, null, new LocalStateStore(dir.Combine("state.json")));
+
+    private sealed class StubWindowStyleService : IWindowStyleService
+    {
+        public bool TryApplyFloatingBallStyles(nint windowHandle, out string? error)
+        {
+            error = null;
+            return true;
+        }
+    }
+}

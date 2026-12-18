@@ -62,6 +62,54 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [A2] 契约面 v2 落地:四个契约文件 + 模型扩展 + 本地状态指针 + 仓库初始化 + 组合根
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/A2-contract-v2`(基线 `main` = `de20c91`)
+- **改动原因**:ADR-18 已冻结契约面 v2 的签名(9.2 第三步完成),A2 追加波次要把它落成真实文件,并补齐其他轨等待的模型与存储能力:ADR-14 的本地状态指针、ADR-15 的提权目标目录、ADR-19 的新 op、ADR-11 的组合根。
+- **改动内容**:
+  1. **契约面 v2 四个文件**:新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 实现);`IDesktopService` 末尾追加 `SetShortcutIds` / `AddShortcuts`(D 轨实现)。签名与 ADR-18 逐字一致,v1 的 11 个接口一字未改。
+  2. **模型**:`LibraryItem` 增 `isCommon`;`AppSettings` 补 6 个字段(theme / uiLanguage / startupDelaySeconds / systemDefaultDesktopPath / restoreLastDesktopOnStartup / `floatingBall.placement`)并按 3.4 示例重排字段顺序;新增 `AppTheme`、`FloatingBallPlacement`、`LibraryReconcileReport`、`LocalStateSnapshot`;`ElevationOperation` 增可选 `targetDirectory`;`ElevationOperationKinds` 增 `moveToFile` 与 `restoreToPublicDesktop`。
+  3. **存储**:新增 `LocalStateStore`(ADR-14 本地状态指针,读写 `%LOCALAPPDATA%\SmartDesktop\state.json`)与 `RepositoryInitializer`(4.2 建 `links` / `files` / `.smartsd` 与三份初始 JSON,失败回滚不留半成品,重复执行不覆盖已有文件);`JsonStore` 新增 `PreventSchemaDowngrade` 开关,磁盘版本更高时拒绝覆盖;`SettingsStore` 保存后刷新指针。
+  4. **组合根**:新增 `Core/Composition/CoreServiceProvider`(ADR-11),按 ADR-17 的加载器契约以无参构造 + public 契约接口成员暴露能力;B / C / D 轨尚未交付的四个契约取值时抛面向用户的 `AppServicesUnavailableException`,不静默降级。
+  5. **测试**:新增 6 个测试文件 / 33 个用例(契约签名逐字核对、模型默认值与往返、指针读写、仓库初始化、防降级、组合根反射装配),归 `tests/SmartDesktop.Core.Tests/Models/` 与 `/Storage/`(9.5)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Contracts/IWindowStyleService.cs` | 新增,共 14 行 | 悬浮球窗口样式契约 |
+  | `src/SmartDesktop.Core/Contracts/ILibraryItemEditor.cs` | 新增,共 31 行 | 链接库条目治理契约 |
+  | `src/SmartDesktop.Core/Contracts/IRepositoryInitializer.cs` | 新增,共 14 行 | 仓库初始化契约 |
+  | `src/SmartDesktop.Core/Contracts/IDesktopService.cs` | L40-L49 | 追加 `SetShortcutIds` / `AddShortcuts` |
+  | `src/SmartDesktop.Core/Models/AppSettings.cs` | L9、L34-L64 | 补 6 个字段并按 3.4 示例重排顺序 |
+  | `src/SmartDesktop.Core/Models/AppTheme.cs` | 新增,共 14 行 | 主题枚举 |
+  | `src/SmartDesktop.Core/Models/FloatingBallPlacement.cs` | 新增,共 19 行 | 悬浮球摆放位置 |
+  | `src/SmartDesktop.Core/Models/LibraryReconcileReport.cs` | 新增,共 18 行 | 轻量对账报告 |
+  | `src/SmartDesktop.Core/Models/LocalStateSnapshot.cs` | 新增,共 28 行 | 本地状态指针内容 |
+  | `src/SmartDesktop.Core/Models/LibraryItem.cs` | L62-L65 | 增 `isCommon` |
+  | `src/SmartDesktop.Core/Models/FloatingBallSettings.cs` | L14-L17 | 增 `placement` |
+  | `src/SmartDesktop.Core/Models/ElevationOperation.cs` | L21-L27 | 增可选 `targetDirectory` |
+  | `src/SmartDesktop.Core/Models/ElevationOperationKinds.cs` | L14-L19 | 增 `moveToFile` / `restoreToPublicDesktop` |
+  | `src/SmartDesktop.Core/Storage/LocalStateStore.cs` | 新增,共 82 行 | ADR-14 本地状态指针 |
+  | `src/SmartDesktop.Core/Storage/RepositoryInitializer.cs` | 新增,共 141 行 | 4.2 仓库初始化 |
+  | `src/SmartDesktop.Core/Storage/JsonStore.cs` | L24-L25、L111-L115、L168-L204 | 防降级检查 |
+  | `src/SmartDesktop.Core/Storage/JsonStoreOptions.cs` | L31-L40 | 增 `PreventSchemaDowngrade` 开关 |
+  | `src/SmartDesktop.Core/Storage/SettingsStore.cs` | L2、L19、L26、L29、L36、L68-L82 | 保存后刷新指针 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | 新增,共 180 行 | 组合根 |
+  | `src/SmartDesktop.Core/Composition/AppServicesUnavailableException.cs` | 新增,共 14 行 | 缺项异常 |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSignatureTests.cs` | 新增,共 89 行 | 契约签名逐字核对 |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSurfaceV2ModelTests.cs` | 新增,共 154 行 | 模型默认值与往返 |
+  | `tests/SmartDesktop.Core.Tests/Storage/LocalStateStoreTests.cs` | 新增,共 75 行 | 指针读写 |
+  | `tests/SmartDesktop.Core.Tests/Storage/RepositoryInitializerTests.cs` | 新增,共 74 行 | 仓库初始化 |
+  | `tests/SmartDesktop.Core.Tests/Storage/JsonStoreDowngradeTests.cs` | 新增,共 38 行 | 防降级覆盖 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | 新增,共 133 行 | 组合根加载器契约 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;契约文件、组合根与测试为新增,删除即可;模型与存储的局部改动按上表行号还原。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **187 全绿**(基线 154 + 新增 33)。
+  - `ContractSignatureTests` 用反射逐个核对四个契约的方法名、参数类型、参数名与返回类型,与 ADR-18 逐字一致。
+  - `AppSettings` 字段顺序与 3.4 示例一致;旧数据缺新字段时按默认值读取(有专门用例)。
+  - 组合根按 ADR-17 的加载器契约反射取值:已交付的契约可取到,未交付的 4 个按"缺项"处理而不静默降级。
+  - 写入边界核对:`git status` 只含 `Core/Contracts` / `Core/Models` / `Core/Storage` / `Core/Composition` 与 `tests/.../Models` / `tests/.../Storage`,未触碰 B / C / D / E 轨文件。
+  - 未 push origin;合入 main 由验收方推进。
 ### [DOC] B 轨真机验收第 1 项通过:切桌面后图标立即刷新(用户肉眼确认)
 
 - **提交**:与本条记录同一提交

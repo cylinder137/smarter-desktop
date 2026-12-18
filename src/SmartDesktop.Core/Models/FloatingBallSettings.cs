@@ -11,6 +11,10 @@ public sealed record FloatingBallSettings
     [JsonPropertyName("position")]
     public FloatingBallPosition Position { get; init; } = FloatingBallPosition.BottomRight;
 
+    /// <summary>用户手动摆放后的位置；为 <see langword="null"/> 时用默认停靠位置（5.2、ADR-18 §6）。</summary>
+    [JsonPropertyName("placement")]
+    public FloatingBallPlacement? Placement { get; init; }
+
     /// <summary>相对停靠角的水平偏移（像素）。</summary>
     [JsonPropertyName("offsetX")]
     public int OffsetX { get; init; } = 24;
