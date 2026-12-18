@@ -62,6 +62,28 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 集成:切换到 B2 统一日志入口 AppLog(7.7),删除 D 轨临时 MigrationLog
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(已 rebase 到 `main` = `de20c91`)
+- **改动原因**:B2 的 `Core/Diagnostics/AppLog`(7.7 统一日志入口)已随 `2ec4585` 进入 main。
+  D 轨任务书约定"B2 未落地时先用自己目录内的最小抽象,B2 进 main 后统一切换"——现在兑现,
+  避免全程序集出现两套日志入口。
+- **改动内容**:33 处日志调用改为 `AppLog.*` + `AppLogCategories.Migration` / `AppLogCategories.Desktops`;
+  删除 D 轨临时实现 `Core/Migration/MigrationLog.cs`。语义不变:破坏性操作仍**先写意图日志再执行**,
+  日志失败不阻断业务;`AppLog.Error` 现在记录完整堆栈(7.7 要求),比临时实现只记类型与消息更完整。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 全文 8 处 | `MigrationLog.*` → `AppLog.*(AppLogCategories.Migration, …)`,补 `using SmartDesktop.Core.Diagnostics` |
+  | `src/SmartDesktop.Core/Migration/FileMover.cs` | 全文 7 处 | 同上 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | 全文 18 处 | `MigrationLog.*` → `AppLog.*(AppLogCategories.Desktops, …)` |
+  | `src/SmartDesktop.Core/Migration/MigrationLog.cs` | 全文 84 行 | **删除**(职责由 `Core/Diagnostics/AppLog` 承担) |
+- **回滚方式**:`git revert <本提交>`(会恢复临时 `MigrationLog` 与 33 处调用)。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **191 通过**(rebase 后含 main 的 B2 Diagnostics 用例),失败 0。
+- **说明**:本次改动只落在 D 轨拥有的 `Core/Migration/**` 与 `Core/Desktops/**` 内,
+  **未新建也未修改** `Core/Diagnostics/**`(归 B 轨)。
+
 ### [D] 审查修复:删除当前桌面改为"先切换后删除";公共桌面路径读不到时中止计划;清单写入成员对齐 ADR-18
 
 - **提交**:与本条记录同一提交

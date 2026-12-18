@@ -1,5 +1,6 @@
 using System.Globalization;
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Migration;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Storage;
@@ -149,7 +150,7 @@ public sealed class DesktopService : IDesktopService
                 : initialShortcutIds.Where(id => !string.IsNullOrWhiteSpace(id)).Distinct(StringComparer.Ordinal).ToList();
 
             // 7.7：建目录属于会改动仓库结构的操作，先写意图日志再执行。
-            MigrationLog.Intent("CreateDesktop", $"folder={folderName} display={resolvedDisplayName}");
+            AppLog.Intent(AppLogCategories.Desktops, "CreateDesktop", $"folder={folderName} display={resolvedDisplayName}");
 
             Directory.CreateDirectory(path);
 
@@ -205,7 +206,7 @@ public sealed class DesktopService : IDesktopService
             }
 
             // 7.7：破坏性操作先写意图日志再执行。
-            MigrationLog.Intent("DeleteDesktop", $"id={target.Id} path={target.Path} keepFiles={keepFiles}");
+            AppLog.Intent(AppLogCategories.Desktops, "DeleteDesktop", $"id={target.Id} path={target.Path} keepFiles={keepFiles}");
 
             // 5.6 第 1 步：备份该桌面全部 .lnk 进 links（缺失则补入并记录来源路径）。
             if (!BackupShortcuts(target))
@@ -247,7 +248,7 @@ public sealed class DesktopService : IDesktopService
 
                 if (!SwitchTo(fallback.Id, out string? switchError))
                 {
-                    MigrationLog.Error(
+                    AppLog.Error(AppLogCategories.Desktops, 
                         $"删除中止：切换到备用桌面「{fallback.DisplayName}」失败（{switchError}）；" +
                         $"原桌面目录、JSON 条目与 currentDesktopId 均保持不变。");
 
@@ -308,11 +309,11 @@ public sealed class DesktopService : IDesktopService
             IReadOnlyList<string> syncErrors = Synchronize(target);
             if (syncErrors.Count > 0)
             {
-                MigrationLog.Warn($"切换到「{target.DisplayName}」时同步出现问题：{string.Join("；", syncErrors)}");
+                AppLog.Warn(AppLogCategories.Desktops, $"切换到「{target.DisplayName}」时同步出现问题：{string.Join("；", syncErrors)}");
             }
 
             // 7.7：系统级操作先写日志再执行。
-            MigrationLog.Intent("SwitchDesktop", $"id={target.Id} from={previousPath} to={target.Path}");
+            AppLog.Intent(AppLogCategories.Desktops, "SwitchDesktop", $"id={target.Id} from={previousPath} to={target.Path}");
 
             // 5.3 第 3 步：改已知文件夹路径。
             if (!_knownFolders.TrySetDesktopPath(target.Path, out string? setError))
@@ -340,7 +341,7 @@ public sealed class DesktopService : IDesktopService
             _settings.Save(_settings.Current with { CurrentDesktopId = target.Id });
             SaveCatalog(document with { CurrentDesktopId = target.Id });
 
-            MigrationLog.Info($"切换成功：{target.DisplayName}（{target.Path}）");
+            AppLog.Info(AppLogCategories.Desktops, $"切换成功：{target.DisplayName}（{target.Path}）");
             return true;
         }
     }
@@ -432,7 +433,7 @@ public sealed class DesktopService : IDesktopService
         IReadOnlyList<string> errors = Synchronize(desktop);
         if (errors.Count > 0)
         {
-            MigrationLog.Warn($"清单变更后同步「{desktop.DisplayName}」出现问题：{string.Join("；", errors)}");
+            AppLog.Warn(AppLogCategories.Desktops, $"清单变更后同步「{desktop.DisplayName}」出现问题：{string.Join("；", errors)}");
         }
     }
 
@@ -472,7 +473,7 @@ public sealed class DesktopService : IDesktopService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Error($"枚举桌面快捷方式失败：{desktop.Path}", ex);
+            AppLog.Error(AppLogCategories.Desktops, $"枚举桌面快捷方式失败：{desktop.Path}", ex);
             return false;
         }
 
@@ -492,7 +493,7 @@ public sealed class DesktopService : IDesktopService
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     // 解析失败仍要备份文件本体，去重键退化为文件名。
-                    MigrationLog.Warn($"解析快捷方式失败，按文件名去重：{lnkPath}（{ex.GetType().Name}）");
+                    AppLog.Warn(AppLogCategories.Desktops, $"解析快捷方式失败，按文件名去重：{lnkPath}（{ex.GetType().Name}）");
                     info = new ShortcutInfo();
                     normalized = null;
                 }
@@ -529,7 +530,7 @@ public sealed class DesktopService : IDesktopService
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                MigrationLog.Error($"备份快捷方式失败：{lnkPath}", ex);
+                AppLog.Error(AppLogCategories.Desktops, $"备份快捷方式失败：{lnkPath}", ex);
                 allBackedUp = false;
             }
         }
@@ -551,7 +552,7 @@ public sealed class DesktopService : IDesktopService
         string archiveDirectory = AllocateArchiveDirectory(filesDirectory, desktop.FolderName);
         Directory.CreateDirectory(archiveDirectory);
 
-        MigrationLog.Intent("ArchiveDesktopFiles", $"from={desktop.Path} to={archiveDirectory}");
+        AppLog.Intent(AppLogCategories.Desktops, "ArchiveDesktopFiles", $"from={desktop.Path} to={archiveDirectory}");
 
         bool allArchived = true;
 
@@ -569,14 +570,14 @@ public sealed class DesktopService : IDesktopService
 
             if (File.Exists(destination) || Directory.Exists(destination))
             {
-                MigrationLog.Warn($"归档目标已存在同名项，跳过：{destination}");
+                AppLog.Warn(AppLogCategories.Desktops, $"归档目标已存在同名项，跳过：{destination}");
                 allArchived = false;
                 continue;
             }
 
             if (FileMover.TryMove(entry, destination, isDirectory, useRecycleBin: false, out string? error, _backend) != MoveOutcome.Moved)
             {
-                MigrationLog.Error($"归档失败：{entry}（{error}）");
+                AppLog.Error(AppLogCategories.Desktops, $"归档失败：{entry}（{error}）");
                 allArchived = false;
             }
         }
@@ -618,7 +619,7 @@ public sealed class DesktopService : IDesktopService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Error($"删除桌面文件夹失败：{desktop.Path}", ex);
+            AppLog.Error(AppLogCategories.Desktops, $"删除桌面文件夹失败：{desktop.Path}", ex);
             throw new IOException($"无法删除桌面文件夹「{desktop.Path}」：{ex.Message}", ex);
         }
     }
@@ -652,7 +653,7 @@ public sealed class DesktopService : IDesktopService
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             error = $"目标桌面目录不可写：{path}";
-            MigrationLog.Warn($"桌面目录可写性校验失败：{path}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Desktops, $"桌面目录可写性校验失败：{path}（{ex.GetType().Name}）");
             return false;
         }
 
@@ -665,16 +666,16 @@ public sealed class DesktopService : IDesktopService
         {
             if (_knownFolders.TrySetDesktopPath(previousPath, out string? rollbackError))
             {
-                MigrationLog.Info($"已把桌面路径回滚为：{previousPath}");
+                AppLog.Info(AppLogCategories.Desktops, $"已把桌面路径回滚为：{previousPath}");
             }
             else
             {
-                MigrationLog.Error($"回滚桌面路径失败：{rollbackError}");
+                AppLog.Error(AppLogCategories.Desktops, $"回滚桌面路径失败：{rollbackError}");
             }
         }
         catch (Exception ex)
         {
-            MigrationLog.Error("回滚桌面路径时抛异常", ex);
+            AppLog.Error(AppLogCategories.Desktops, "回滚桌面路径时抛异常", ex);
         }
     }
 

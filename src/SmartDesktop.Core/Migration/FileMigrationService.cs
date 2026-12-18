@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Models;
 
 namespace SmartDesktop.Core.Migration;
@@ -277,7 +278,7 @@ public sealed class FileMigrationService : IFileMigrationService
         }
         catch (Exception ex)
         {
-            MigrationLog.Error("提权执行异常", ex);
+            AppLog.Error(AppLogCategories.Migration, "提权执行异常", ex);
             results.AddRange(payloadItems.Select(item => new MigrationResultItem
             {
                 SourcePath = item.SourcePath,
@@ -376,7 +377,7 @@ public sealed class FileMigrationService : IFileMigrationService
         string json = JsonSerializer.Serialize(payload, PayloadOptions);
         File.WriteAllText(payloadPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
 
-        MigrationLog.Intent("WriteMigrationPayload", $"payload={payloadPath} operations={items.Count}");
+        AppLog.Intent(AppLogCategories.Migration, "WriteMigrationPayload", $"payload={payloadPath} operations={items.Count}");
         return payloadPath;
     }
 
@@ -429,7 +430,7 @@ public sealed class FileMigrationService : IFileMigrationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Warn($"读取迁移候选项失败，已跳过：{entryPath}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Migration, $"读取迁移候选项失败，已跳过：{entryPath}（{ex.GetType().Name}）");
             return null;
         }
 
@@ -458,7 +459,7 @@ public sealed class FileMigrationService : IFileMigrationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Warn($"枚举目录失败，已跳过：{root}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Migration, $"枚举目录失败，已跳过：{root}（{ex.GetType().Name}）");
             yield break;
         }
 
@@ -488,7 +489,7 @@ public sealed class FileMigrationService : IFileMigrationService
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Warn($"统计目录大小失败，按 0 计：{directory}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Migration, $"统计目录大小失败，按 0 计：{directory}（{ex.GetType().Name}）");
         }
 
         return total;
@@ -504,7 +505,7 @@ public sealed class FileMigrationService : IFileMigrationService
         catch (Exception ex)
         {
             error = ex.GetType().Name;
-            MigrationLog.Error("读取公共桌面路径失败", ex);
+            AppLog.Error(AppLogCategories.Migration, "读取公共桌面路径失败", ex);
             return null;
         }
     }
@@ -519,7 +520,7 @@ public sealed class FileMigrationService : IFileMigrationService
         catch (Exception ex)
         {
             error = ex.GetType().Name;
-            MigrationLog.Error("读取用户桌面路径失败", ex);
+            AppLog.Error(AppLogCategories.Migration, "读取用户桌面路径失败", ex);
             return null;
         }
     }
@@ -553,7 +554,7 @@ public sealed class FileMigrationService : IFileMigrationService
                 "无法证明不在公共桌面内，按普通文件移动会绕过提权校验。请稍后重试，或只扫描用户桌面。");
         }
 
-        MigrationLog.Warn($"公共桌面路径读取失败（{publicDesktopError}）；本次计划只含用户桌面下的项，无需提权。");
+        AppLog.Warn(AppLogCategories.Migration, $"公共桌面路径读取失败（{publicDesktopError}）；本次计划只含用户桌面下的项，无需提权。");
     }
 
     /// <summary>判断 <paramref name="path"/> 是否就是 <paramref name="directory"/> 或位于其之下。</summary>

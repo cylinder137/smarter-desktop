@@ -1,4 +1,5 @@
 using Microsoft.VisualBasic.FileIO;
+using SmartDesktop.Core.Diagnostics;
 
 namespace SmartDesktop.Core.Migration;
 
@@ -155,7 +156,7 @@ internal sealed class PhysicalFileMoveBackend : IFileMoveBackend
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Warn($"清理残留目标文件失败：{LongPath.StripPrefix(path)}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Migration, $"清理残留目标文件失败：{LongPath.StripPrefix(path)}（{ex.GetType().Name}）");
         }
     }
 }
@@ -219,7 +220,7 @@ internal static class FileMover
         bool crossVolume = mover.IsCrossVolume(sourcePath, targetPath);
 
         // 7.7：破坏性操作先写意图日志再执行。
-        MigrationLog.Intent(
+        AppLog.Intent(AppLogCategories.Migration, 
             isDirectory ? "MoveDirectory" : "MoveFile",
             $"source={LongPath.StripPrefix(longSource)} target={LongPath.StripPrefix(longTarget)} crossVolume={crossVolume} recycleBin={useRecycleBin}");
 
@@ -278,20 +279,20 @@ internal static class FileMover
             }
 
             error = $"{originalError}（原文件已保留）";
-            MigrationLog.Warn($"移动失败但原文件保留：{LongPath.StripPrefix(longSource)}");
+            AppLog.Warn(AppLogCategories.Migration, $"移动失败但原文件保留：{LongPath.StripPrefix(longSource)}");
             return MoveOutcome.Failed;
         }
 
         if (targetThere && (isDirectory || new FileInfo(longTarget).Length > 0))
         {
             // 源已消失、目标存在：实际已经搬完，异常只是收尾阶段报的。
-            MigrationLog.Warn($"移动在收尾阶段抛异常，但源已消失且目标完整，判为成功：{LongPath.StripPrefix(longTarget)}");
+            AppLog.Warn(AppLogCategories.Migration, $"移动在收尾阶段抛异常，但源已消失且目标完整，判为成功：{LongPath.StripPrefix(longTarget)}");
             error = null;
             return MoveOutcome.Moved;
         }
 
         error = $"严重：移动失败且原文件已不在原处，请立即检查 {LongPath.StripPrefix(longSource)}（{originalError}）。";
-        MigrationLog.Error(error);
+        AppLog.Error(AppLogCategories.Migration, error);
         return MoveOutcome.Failed;
     }
 
@@ -311,11 +312,11 @@ internal static class FileMover
                 File.Delete(longTarget);
             }
 
-            MigrationLog.Warn($"已清理失败移动留下的残缺目标：{LongPath.StripPrefix(longTarget)}");
+            AppLog.Warn(AppLogCategories.Migration, $"已清理失败移动留下的残缺目标：{LongPath.StripPrefix(longTarget)}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            MigrationLog.Warn($"清理残缺目标失败：{LongPath.StripPrefix(longTarget)}（{ex.GetType().Name}）");
+            AppLog.Warn(AppLogCategories.Migration, $"清理残缺目标失败：{LongPath.StripPrefix(longTarget)}（{ex.GetType().Name}）");
         }
     }
 
