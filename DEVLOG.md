@@ -231,6 +231,52 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 - **回滚方式**:`git revert <hash>`。单独回滚:删除 `ILegacyShortcutCleaner.cs` / `LegacyCleanupReport.cs` / `LegacyShortcutCleaner.cs` / `LegacyShortcutCleanerTests.cs` 四个新增文件;`CoreServiceProvider.cs` 去掉 L114 属性、L238 工厂、L290 分支;`CoreServiceProviderTests.cs` 还原 `ContractSurface` 与两处断言。
 - **验证**:`dotnet build` 0 警告 0 错误;`dotnet test` 全绿,Core 测试 292 通过(基线 288 + 新增 4),无回退。
 
+---
+
+### [F] F 轨打包/安装/卸载还原：单文件发布 + Inno Setup + 数据安全删除
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/F-packaging`（独立 worktree `E:\personalProjects\sd-f-packaging-wt`，从 `main` 开出；共享工作区仍停在过期的 `feature/C-sync`，未触碰）
+- **改动原因**：DESIGN.md 8.7（安装目录 / 安装选项 / 卸载不自动删数据 + 提示数据位置 + 可选删数据复选框、单文件发布命令）、5.1（开机自启）、AC-06（卸载还原不残留脏状态）、7.7（并发与一致性）、9.1（F 轨仅拥有 `installer/**`、`build/**`）。前置的 `--print-data-paths` / `--exit` / `--uninstall-restore` 三命令已在 `main`（E 轨交付），F 轨只按进程契约调用，不重写 Core / App。
+- **改动内容**：
+  1. `build/publish-single-file.cmd`：按 8.7 原文参数发布 win-x64 自包含压缩单文件，`--output` 仅指定产物位置、不改发布语义，并校验 exe 产出。
+  2. `build/build-installer.cmd`：串起发布 → 用 `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe` 全路径编译 → 校验安装包文件名。
+  3. `installer/SmartDesktop.iss`：`{localappdata}\Programs\SmartDesktop` + `PrivilegesRequired=lowest` 免管理员安装；`autostart` / `desktopicon` 两项 `checkedonce` 默认勾选；`[UninstallDelete]` 兜底删自启快捷方式；`[Code]` 实现 F 轨调用顺序与数据安全闸门。
+  4. 卸载流程（`InitializeUninstall` → `CurUninstallStepChanged(usPostUninstall)`）：`--print-data-paths --out <tmp>` 取路径 → `--exit` 等 0（未退出则重试 / 取消）→ `--uninstall-restore`（0/2/3 视为桌面无需处理，1 中止并提示，5 提示后由安装器直接删自启快捷方式，其余非 0 中止）→ Inno Setup 删程序文件 → 仅当用户在自定义卸载窗口勾选「同时删除数据目录」才删 `repositoryRoot` 与 `localDataDirectory`（`IsSafeDeletionTarget` 拒绝盘根、`{userprofile}`、`{localappdata}`、`{appdata}`）。
+  5. 环境适配（本机 ISCC 6.7.3）：该版本未附带 `ChineseSimplified.isl`，按 8.2 不引入第三方语言文件，改用内置 `Default.isl` + `[Messages]` 覆盖向导中文文案；`.iss` 存为 UTF-8 with BOM 避免 GBK 乱码；`LoadStringFromFile` 返回 `AnsiString`，用 `Utf8Decode` 解码 `--print-data-paths` 的 UTF-8 BOM 报告；`CreateCustomForm` 按 6.6.0+ 新签名 upfront 指定宽高。
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `build/publish-single-file.cmd` | 新增，共 24 行 | 8.7 单文件发布脚本 + 产物校验 |
+  | `build/build-installer.cmd` | 新增，共 24 行 | 发布 + ISCC 全路径编译 + 安装包校验 |
+  | `installer/SmartDesktop.iss` | 新增，共 486 行 | 完整安装 / 卸载脚本（分段见下） |
+  | `installer/SmartDesktop.iss` | L7-L32 | `[Setup]` 免管理员目录、输出、压缩、版本信息 |
+  | `installer/SmartDesktop.iss` | L34-L73 | `[Languages]` 内置 `Default.isl` + `[Messages]` 中文覆盖 |
+  | `installer/SmartDesktop.iss` | L75-L93 | `[Tasks]` 两选项默认勾选、`[Files]`、`[Icons]`、`[Run]`、`[UninstallDelete]` |
+  | `installer/SmartDesktop.iss` | L96-L134 | `[Code]` 全局变量与 `ReadPathValue`（含 BOM 剥离） |
+  | `installer/SmartDesktop.iss` | L136-L191 | `LoadDataPaths`：`Utf8Decode` 解码报告 |
+  | `installer/SmartDesktop.iss` | L193-L294 | `ConfirmDataChoice` 自定义卸载窗口（数据位置 + 复选框，默认不勾） |
+  | `installer/SmartDesktop.iss` | L345-L404 | `RestoreApplicationState` 退出码分支与自启兜底 |
+  | `installer/SmartDesktop.iss` | L406-L444 | `IsSafeDeletionTarget` / `DeleteDirectoryTree` 安全闸门 |
+  | `installer/SmartDesktop.iss` | L445-L486 | `DeleteSelectedData` + `InitializeUninstall` + `CurUninstallStepChanged` |
+  | `DEVLOG.md` | 本条 | 追加本条记录 |
+- **回滚方式**：三个文件均为新增，`git revert <本提交>` 或删除 `build/publish-single-file.cmd`、`build/build-installer.cmd`、`installer/SmartDesktop.iss` 即可；`artifacts/**` 已被 `.gitignore` 忽略，删产物不影响仓库。若只回滚环境适配：把 L34-L73 改回 `Name: "chinesesimp"; MessagesFile: "compiler:Languages\ChineseSimplified.isl"`、去掉文件 BOM、L187 改回 `LoadStringFromFile(OutputPath, Report)`、L214 改回 `CreateCustomForm()` + `Form.ClientWidth/ClientHeight` 赋值（后两处仅适用于 6.6.0 之前的 ISCC）。
+- **验证**：
+  - `dotnet build SmartDesktop.sln` 0 错误 0 警告；`dotnet test SmartDesktop.sln` 退出码 0，App 78 / Core 270 全通过 0 失败。
+  - 8.7 发布参数实跑成功：`artifacts\publish\win-x64\SmartDesktop.App.exe` 67,527,578 字节。
+  - ISCC 编译 `SmartDesktop.iss` → Successful compile (47.172 s)，产出 `artifacts\installer\SmartDesktop-Setup-0.1.0-win-x64.exe`（62,399,781 字节）。
+  - 在单文件产物上实跑 `--print-data-paths --out <tmp>`：退出码 0，输出 UTF-8 BOM 的 7 个 key，与 `ReadPathValue` 解析键名一致。
+  - 核对 `UninstallRestoreRunner` 退出码 0/1/2/3/4/5 与 `RestoreApplicationState` 分支逐一对齐。
+  - 临时 `.iss` 用 `#pragma message` 验证 UTF-8 BOM 中文输出无乱码（临时文件已删除）。
+- **注意事项 / 未完成验收**：
+  1. **干净虚拟机安装 / 卸载未做**：本机会改桌面路径与自启项，不能在开发机上跑；AC-06「桌面路径与自启项还原不残留脏状态」需虚拟机实测后才能签收。
+  2. `build/build-installer.cmd` 端到端执行被沙箱策略拦下（`cmd.exe` 从 Bash 调用被拒），未重试；其两个环节（publish 与 ISCC）已分别实跑通过，脚本内路径与 errorlevel 检查逐行核对。
+  3. ~~main 仍不是可打包基线：`ILibraryItemEditor` 未交付~~ **已解决**：C 轨 `f1b24f9` 合入 main，真实组合根不再抛「图标仓库治理这项能力还没装上」（见 `[E] 合入 C 轨` 条）。本条记录保留原样以符合「只增不删」，此处仅标注状态。
+  4. ~~6.4 清理仍是只统计不删~~ **Core 侧已解决**：C 轨 `a851b5b` 交付 `ILegacyShortcutCleaner` 契约 / `LegacyShortcutCleaner` 实现 / 组合根接线；但 E 轨真机验收确认 **App 侧仍无调用点**，是无 UI 入口的孤儿能力，归 E 轨收口，F 轨不越界修改。
+  5. 本机 ISCC 6.7.3 无 `ChineseSimplified.isl`；若换到自带中文语言包的发行版，可改回 `chinesesimp` 并移除 `[Messages]` 覆盖（见回滚方式）。
+
+---
+
 ### [E] 合入 main 并推送 origin(main 首次拥有 App UI 与 App.Tests)
 
 - **提交**:与本条记录同一提交
