@@ -1,0 +1,233 @@
+using System.Runtime.InteropServices;
+using System.Text;
+using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Shell.Native;
+
+namespace SmartDesktop.Core.Shell;
+
+/// <summary>
+/// <see cref="IStartupService"/> 的实现：维护"启动"文件夹下的 <c>SmartDesktop.lnk</c>。
+/// </summary>
+/// <remarks>
+/// <para>
+/// 对应 DESIGN.md 5.1：在 <c>%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup</c>
+/// （即 <c>FOLDERID_Startup</c>）下创建名为 <c>SmartDesktop.lnk</c> 的快捷方式，
+/// 指向当前可执行文件，自启参数 <c>--tray</c>（仅启动悬浮球）。
+/// </para>
+/// <para>
+/// 运行时以程序设置为准，安装器选项只是镜像（5.1）；因此本类只负责 .lnk 的存在性，
+/// 是否调用 <see cref="Enable"/> / <see cref="Disable"/> 由设置页（E 轨）决定。
+/// </para>
+/// <para>
+/// MSDN：https://learn.microsoft.com/windows/win32/shell/links
+/// </para>
+/// </remarks>
+public sealed class StartupService : IStartupService
+{
+    private readonly string? _executablePath;
+
+    /// <summary>自启快捷方式文件名（5.1）。</summary>
+    public const string ShortcutFileName = ShellConstants.StartupShortcutFileName;
+
+    /// <summary>自启参数（5.1）。</summary>
+    public const string TrayArgument = ShellConstants.TraySwitch;
+
+    /// <summary>构造自启服务。</summary>
+    /// <param name="executablePath">
+    /// 可执行文件路径；为 <see langword="null"/> 时取 <see cref="Environment.ProcessPath"/>。
+    /// 显式传入便于 F 轨（卸载还原）与自测使用。
+    /// </param>
+    public StartupService(string? executablePath = null)
+    {
+        _executablePath = executablePath;
+    }
+
+    /// <summary>自启快捷方式的完整路径。</summary>
+    public string ShortcutPath => Path.Combine(GetStartupFolder(), ShortcutFileName);
+
+    /// <inheritdoc/>
+    public bool IsEnabled()
+    {
+        string path = ShortcutPath;
+        if (!File.Exists(path))
+        {
+            return false;
+        }
+
+        string? executable = ResolveExecutablePath();
+        if (executable is null)
+        {
+            ShellLog.Warn("IsEnabled：无法确定当前可执行文件路径，按未启用处理。");
+            return false;
+        }
+
+        if (!TryReadShortcutTarget(path, out string? target) || target is null)
+        {
+            ShellLog.Warn($"IsEnabled：无法解析自启快捷方式目标，按未启用处理：{path}");
+            return false;
+        }
+
+        // 目标指向别处（例如程序被移动过）视为未启用，UI 会引导用户重新开启。
+        bool matches = string.Equals(target, executable, StringComparison.OrdinalIgnoreCase);
+        if (!matches)
+        {
+            ShellLog.Warn($"IsEnabled：自启快捷方式目标与当前程序不一致（{target}），按未启用处理。");
+        }
+
+        return matches;
+    }
+
+    /// <inheritdoc/>
+    public void Enable()
+    {
+        string executable = ResolveExecutablePath()
+            ?? throw new InvalidOperationException("无法确定当前可执行文件路径，未创建自启快捷方式。");
+
+        if (!File.Exists(executable))
+        {
+            throw new InvalidOperationException($"可执行文件不存在，未创建自启快捷方式：{executable}");
+        }
+
+        string path = ShortcutPath;
+
+        // 7.7：覆盖已有 .lnk 属于破坏性操作，先写日志再执行。
+        ShellLog.Intent("EnableAutoStart", $"shortcut={path} target={executable} args={TrayArgument}");
+
+        string directory = Path.GetDirectoryName(path) ?? throw new InvalidOperationException("自启目录路径异常。");
+        Directory.CreateDirectory(directory);
+
+        using (new ShellLinkInterop.ComApartment())
+        {
+            ShellLinkInterop.IShellLinkW link = ShellLinkInterop.CreateShellLink();
+
+            CheckHr(link.SetPath(executable), "SetPath");
+            CheckHr(link.SetArguments(TrayArgument), "SetArguments");
+            CheckHr(link.SetWorkingDirectory(Path.GetDirectoryName(executable) ?? executable), "SetWorkingDirectory");
+            CheckHr(link.SetDescription("SmartDesktop 开机自启（仅悬浮球）"), "SetDescription");
+            CheckHr(link.SetShowCmd(ShellConstants.SwShowNormal), "SetShowCmd");
+
+            var persist = (ShellLinkInterop.IPersistFile)link;
+            CheckHr(persist.Save(path, true), "IPersistFile.Save");
+        }
+
+        if (!File.Exists(path))
+        {
+            throw new IOException($"自启快捷方式保存后仍不存在：{path}");
+        }
+
+        ShellLog.Info($"已启用开机自启：{path}");
+    }
+
+    /// <inheritdoc/>
+    public void Disable()
+    {
+        string path = ShortcutPath;
+
+        if (!File.Exists(path))
+        {
+            return;
+        }
+
+        // 7.7：删除前先写日志。
+        ShellLog.Intent("DisableAutoStart", $"shortcut={path}");
+
+        File.Delete(path);
+        ShellLog.Info($"已关闭开机自启：{path}");
+    }
+
+    private string? ResolveExecutablePath()
+    {
+        string? executable = _executablePath ?? Environment.ProcessPath;
+        return string.IsNullOrWhiteSpace(executable) ? null : Path.GetFullPath(executable);
+    }
+
+    private static string GetStartupFolder()
+    {
+        int hr = ShellNativeMethods.SHGetKnownFolderPath(
+            KnownFolderIds.Startup,
+            ShellConstants.KfFlagDefault,
+            0,
+            out nint buffer);
+
+        if (!ShellHResult.Failed(hr) && buffer != 0)
+        {
+            try
+            {
+                string? value = Marshal.PtrToStringUni(buffer);
+                if (!string.IsNullOrWhiteSpace(value))
+                {
+                    return value;
+                }
+            }
+            finally
+            {
+                ShellNativeMethods.CoTaskMemFree(buffer);
+            }
+        }
+        else if (buffer != 0)
+        {
+            ShellNativeMethods.CoTaskMemFree(buffer);
+        }
+
+        ShellLog.Warn($"SHGetKnownFolderPath(FOLDERID_Startup) 失败：{ShellHResult.Describe(hr)}，改用 Environment.SpecialFolder.Startup。");
+
+        string managed = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
+        if (string.IsNullOrWhiteSpace(managed))
+        {
+            throw new InvalidOperationException("无法确定「启动」文件夹路径。");
+        }
+
+        return managed;
+    }
+
+    private static bool TryReadShortcutTarget(string shortcutPath, out string? target)
+    {
+        target = null;
+
+        try
+        {
+            using (new ShellLinkInterop.ComApartment())
+            {
+                ShellLinkInterop.IShellLinkW link = ShellLinkInterop.CreateShellLink();
+                var persist = (ShellLinkInterop.IPersistFile)link;
+
+                int loadHr = persist.Load(shortcutPath, ShellConstants.StgmRead);
+                if (ShellHResult.Failed(loadHr))
+                {
+                    ShellLog.Warn($"读取 .lnk 失败（Load）：{ShellHResult.Describe(loadHr)}");
+                    return false;
+                }
+
+                var buffer = new StringBuilder(ShellConstants.PathBufferLength);
+                int hr = link.GetPath(buffer, buffer.Capacity, out _, ShellConstants.SlgpDefault);
+                if (ShellHResult.Failed(hr))
+                {
+                    ShellLog.Warn($"读取 .lnk 失败（GetPath）：{ShellHResult.Describe(hr)}");
+                    return false;
+                }
+
+                string value = buffer.ToString();
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    return false;
+                }
+
+                target = Path.GetFullPath(value);
+                return true;
+            }
+        }
+        catch (Exception ex)
+        {
+            ShellLog.Error($"解析 .lnk 目标失败：{shortcutPath}", ex);
+            return false;
+        }
+    }
+
+    private static void CheckHr(int hr, string operation)
+    {
+        if (ShellHResult.Failed(hr))
+        {
+            throw new InvalidOperationException($"快捷方式操作 {operation} 失败：{ShellHResult.Describe(hr)}");
+        }
+    }
+}

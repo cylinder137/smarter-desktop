@@ -6,11 +6,26 @@
     <AssemblyName>SmartDesktop.Core</AssemblyName>
     <!-- DESIGN.md 8.8：所有公共类型必须有 XML 文档注释，开启文档文件以便缺注释时给出告警 -->
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!--
+      DESIGN.md 8.5 要求 P/Invoke 一律用源生成互操作（LibraryImport），
+      其生成代码含 unsafe 块，因此整个程序集必须开启 AllowUnsafeBlocks。
+      本项由 B 轨（Core/Shell/**）首次引入，作用域是整个 Core 项目。
+    -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
 
   <!--
     刻意不引用任何 WPF 程序集（DESIGN.md 8.4：Core 不得引用任何 WPF 命名空间）。
     第三方依赖仅在需要时引入 Microsoft.VisualBasic.Core（回收站），由对应轨道自行添加。
   -->
+
+  <ItemGroup>
+    <!--
+      DESIGN.md 9.5：Core 侧共用一个测试项目 tests/SmartDesktop.Core.Tests。
+      B 轨需要直接验证内部安全边界（PublicDesktopPathGuard、ElevatedApplyRunner 的内部判定），
+      因此向该测试项目开放内部可见性；不改变任何公开契约面。
+    -->
+    <InternalsVisibleTo Include="SmartDesktop.Core.Tests" />
+  </ItemGroup>
 
 </Project>
