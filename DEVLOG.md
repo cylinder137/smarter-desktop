@@ -62,6 +62,44 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] Wave 2 前置修订:IDesktopService 归属、组合根、T-01 关闭、AppSettings 补齐
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/DOC-wave2`(自 `feature/A-model` 切出,含 A 轨交付)
+- **改动原因**:A 轨验收(提交 `bcfd52d`)通过后,逐条核对 DESIGN.md 与实现,发现三处结构性缺口会阻塞 Wave 2 并行:(1) 8.4 冻结的 11 个接口中,`IDesktopService` 在 9.1 轨道表**无任何实现归属**,D 轨(删除归档)与 E 轨(桌面页/悬浮球)都依赖它;(2) 全文**无组合根约定**,导致"App 不得引用 Core 实现类"这条规则在落地时没有合法装配路径;(3) T-01(桌面显示名重名策略)仍为待定,而 `Create` 需要确定规则。另有 8.9 环境表事实陈旧、6.4 三项设置字段未落盘两处小缺口。按铁律先改文档再改代码,本条只动文档,不动代码。
+- **改动内容**:
+  - 新增 4 条 ADR(0.3 台账同步登记),并把 4 条对应行写入台账
+  - 8.4 契约规则补充"组合根"合法装配路径
+  - 8.9 环境表更新为本机实测现状(SDK 与 Inno Setup 均已安装)
+  - 9.1 轨道表:D 轨增列 `Core/Desktops/**` 与 `IDesktopService` 实现;A 轨增列 Wave 2 收口时补 `Core/Composition/**`
+  - 12 章 T-01 由"待定"改为"已定(ADR-12)"
+  - `.gitignore` 增补 `.workbuddy/`,并将该目录从 git 索引移除(文件保留在磁盘)
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L50-L53 | 0.3 台账新增 ADR-10 ~ ADR-13 四行 |
+  | `DESIGN.md` | L807 | 8.4 新增「组合根(ADR-11)」规则段 |
+  | `DESIGN.md` | L851-L852 | 8.9 环境表 .NET SDK / Inno Setup 两行改为已安装实测现状 |
+  | `DESIGN.md` | L873 | 9.1 轨道表 A 轨行增列 `Core/Composition/**` |
+  | `DESIGN.md` | L876 | 9.1 轨道表 D 轨行增列 `Core/Desktops/**` 与 `IDesktopService` 实现 |
+  | `DESIGN.md` | L941 | 12 章 T-01 行改为「已定(ADR-12)」并写明规则 |
+  | `docs/adr/ADR-010-desktop-service-ownership.md` | 新增,共 71 行 | IDesktopService 实现归属 D 轨 |
+  | `docs/adr/ADR-011-composition-root.md` | 新增,共 59 行 | 组合根与 App 依赖规则澄清 |
+  | `docs/adr/ADR-012-desktop-folder-name-uniqueness.md` | 新增,共 45 行 | 关闭 T-01:显示名可重名,目录名唯一 |
+  | `docs/adr/ADR-013-app-settings-fields.md` | 新增,共 51 行 | AppSettings 补 theme / uiLanguage / startupDelaySeconds |
+  | `.gitignore` | L10-L11 | 增补 `.workbuddy/` |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>` 整体撤销;若只需撤销部分,按上表行号逐处还原(DESIGN.md 六处、.gitignore 一处);四份 ADR 文件可直接删除。`git rm --cached` 的还原命令为 `git add .workbuddy/memory/2026-12-18.md`。
+- **验证**:
+  - 全文检索 `IDesktopService`:除 8.4 接口清单外,0.3 台账、9.1 轨道表、ADR-010 三处均可检索到,归属唯一
+  - 全文检索 `组合根`:8.4 规则段、9.1 A 轨行、ADR-011 三处一致
+  - 8.9 环境表与本机实测一致(`dotnet --list-sdks` → 10.0.405;`ISCC.exe` 位于 `%LOCALAPPDATA%\Programs\Inno Setup 6\`)
+  - 本次仅改文档,未触碰任何 `src/` 下代码;A 轨 `bcfd52d` 的 66 项测试仍全绿(隔离 artifacts 目录复跑:失败 0 / 通过 66 / 跳过 0)
+
+---
+
+
+
 ### [A] 解决方案骨架 + Contracts 冻结 + 数据模型与 JSON 原子存储
 
 - **提交**：未提交（与本条记录同一提交）

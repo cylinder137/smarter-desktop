@@ -47,6 +47,10 @@
 | ADR-07 | files 双重身份:文件仓库 + 归档区 | 用户明确要求 | 已定 |
 | ADR-08 | 链接库提供"更新"动作 + 全量可达性核验 | 用户明确要求 | 已定 |
 | ADR-09 | 删除桌面:先备份 .lnk 到 links,普通文件归档到 files | 防止误删导致数据不可恢复 | 已定 |
+| ADR-10 | `IDesktopService` 实现归属 D 轨,代码置于 `Core/Desktops/**` | 8.4 的 11 个接口原本无实现归属;删除归档本属 D,Create/Rename/SwitchTo 需编排 B/C,依赖方向单向无环 | 已定 |
+| ADR-11 | Core 提供组合根,App 只依赖 Contracts + 组合根 | 原「App 不得引用 Core 实现类」缺合法装配路径,实现层无处安放 | 已定 |
+| ADR-12 | 桌面显示名允许重名,目录名必须唯一(冲突加序号) | 关闭 T-01,`Create` 需确定规则 | 已定 |
+| ADR-13 | `AppSettings` 补齐 6.4 的主题/界面语言/开机延迟三项字段 | 设置页需要落盘字段,避免 E 轨硬编码 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -800,6 +804,8 @@ public interface ISettingsStore
 
 **契约规则**:App 层**只能**依赖 Contracts 中的接口,不得直接引用 Core 内部实现类,不得在 XAML-Code-Behind 中调用 P/Invoke。Core 不得引用任何 WPF 命名空间。
 
+**组合根(ADR-11)**:App 获取实现的唯一合法路径是 Core 提供的组合根(位于 `Core/Composition/**`,由 A 轨在 Wave 2 收口时产出)。App 允许引用 Contracts 接口与该组合根,**不得**直接 `new` 或引用其他实现类。
+
 ### 8.5 Shell 互操作层约定
 
 - 所有 P/Invoke 集中在 `SmartDesktop.Core/Shell/Native/`,每个 class 顶部注明对应的 MSDN 文档链接与最小支持版本。
@@ -842,8 +848,8 @@ dotnet publish src/SmartDesktop.App -c Release -r win-x64 --self-contained true 
 
 | 项 | 现状 | 需要 |
 | --- | --- | --- |
-| .NET SDK | **未安装**(仅有 .NET 6.0.36 运行时) | 安装 .NET 10 SDK |
-| Inno Setup | 未在 PATH | 安装 Inno Setup 6.x |
+| .NET SDK | **已安装 10.0.405**(运行时 10.0.16;6.0.36 并存,无害) | 新机器按下方命令安装 |
+| Inno Setup | **已安装 6.x**,位于 `%LOCALAPPDATA%\Programs\Inno Setup 6\`(用户级,**不在 PATH**) | 构建脚本写全路径或自行加 PATH |
 | Git | 2.52.0 已安装 | 直接建仓 |
 | 磁盘 | D 盘 296 GB 可用、E 盘 426 GB 可用 | 足够 |
 
@@ -864,10 +870,10 @@ winget install JRSoftware.InnoSetup
 
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
-| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩 | 单测覆盖读写与异常路径 |
+| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`;Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
 | **B Shell 互操作** | `Core/Shell/**` | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
-| **D 迁移归档** | `Core/Migration/**` | 普通文件迁移计划与执行、删除桌面备份与归档 | 在临时目录构造场景验证,含同名冲突与占用失败 |
+| **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**` | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
 | **F 打包安装** | `installer/**`、`build/**` | Inno Setup 脚本、单文件发布脚本、卸载还原逻辑 | 干净虚拟机安装 / 卸载,验证自启项与桌面路径还原 |
 
@@ -932,7 +938,7 @@ E 轨道不必等 B / D 完成:用假实现先做界面与交互,最后联调。
 | R-03 | 公共桌面提权被用户拒绝 | 低 | 该项降级为"留在公共桌面(所有桌面通用)",流程不中断 |
 | R-04 | OneDrive / 公司策略接管桌面路径 | 中 | 7.8 表中的检测与提示;不做自动对抗 |
 | R-05 | 大量图标时同步耗时 | 中 | 同步只做差异比较(文件名 + 大小 + 时间),避免逐字节哈希全量 |
-| T-01 | 桌面显示名是否允许重名 | 待定 | 建议允许重名,但目录名必须唯一(冲突加序号) |
+| T-01 | 桌面显示名是否允许重名 | **已定(ADR-12)** | 允许重名;**目录名必须唯一**,冲突追加 ` (2)` 序号;新建默认名 `新建桌面n` 取最小可用 n |
 | T-02 | 是否需要支持 .url 快捷方式 | 待定 | v1 按"普通项"处理并提示;若确认需要,单独开 ADR |
 | T-03 | 多显示器下悬浮球的跨屏行为 | 待定 | v1 限制在主显示器,设置项预留"跟随鼠标所在屏幕" |
 
