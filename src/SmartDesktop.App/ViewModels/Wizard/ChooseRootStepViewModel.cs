@@ -80,7 +80,7 @@ public sealed class ChooseRootStepViewModel : WizardStepViewModel
             Candidates.Add(candidate);
         }
 
-        string current = Services.Settings.Current.RootPath;
+        string current = TryReadCurrentRootPath() ?? string.Empty;
         RootPath = !string.IsNullOrWhiteSpace(current)
             ? current
             : Candidates.FirstOrDefault(c => c.IsRecommended)?.Path ?? Candidates.FirstOrDefault()?.Path ?? string.Empty;
@@ -100,16 +100,19 @@ public sealed class ChooseRootStepViewModel : WizardStepViewModel
             return Task.FromResult(StepOutcome.Fail(error));
         }
 
-        AppSettings settings = Services.Settings.Current;
+        // 未初始化时读不到设置：此时本地状态指针为空，不存在"另一个仓库"可冲突，
+        // 冲突判定交给 RepositoryInitializer（它自己会读本地状态指针，ADR-14）。
+        AppSettings? existing = TryReadSettings();
 
-        if (RepositoryLayout.IsInitialized(RootPath)
-            && !string.Equals(RootPath, settings.RootPath, StringComparison.OrdinalIgnoreCase))
+        if (existing is not null
+            && RepositoryLayout.IsInitialized(RootPath)
+            && !string.Equals(RootPath, existing.RootPath, StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(StepOutcome.Fail("这个文件夹已经是另一个仓库了，换一个位置。"));
         }
 
-        Context.PreviousRootPath = settings.RootPath;
-        Context.PreviousCurrentDesktopId = settings.CurrentDesktopId;
+        Context.PreviousRootPath = existing?.RootPath ?? string.Empty;
+        Context.PreviousCurrentDesktopId = existing?.CurrentDesktopId;
 
         progress.Report(new ProgressInfo("正在建目录…"));
 
@@ -119,6 +122,17 @@ public sealed class ChooseRootStepViewModel : WizardStepViewModel
         }
 
         // 4.2：此刻捕获原始桌面路径，之后所有"恢复默认桌面"都以它为准。
+        // 仓库建好后设置才可解析（延迟解析：失败不缓存，此刻重新解析即可成功）。
+        AppSettings settings;
+        try
+        {
+            settings = Services.Settings.Current;
+        }
+        catch (AppServicesUnavailableException ex)
+        {
+            return Task.FromResult(StepOutcome.Fail(ex.Message));
+        }
+
         string originalDesktop = string.IsNullOrWhiteSpace(settings.OriginalDesktopPath)
             ? Services.KnownFolders.GetDesktopPath()
             : settings.OriginalDesktopPath;
@@ -137,6 +151,28 @@ public sealed class ChooseRootStepViewModel : WizardStepViewModel
 
         return Task.FromResult(StepOutcome.Ok());
     }
+
+    /// <summary>读取当前设置；未初始化（仓库根未知）时返回 <see langword="null"/>。</summary>
+    /// <returns>当前设置；取不到时为 <see langword="null"/>。</returns>
+    /// <remarks>
+    /// 初始化向导的第 1 步正是<strong>要建仓库</strong>，而设置存放在仓库里，
+    /// 因此本步不能假定设置可读（ADR-17：取不到时不静默降级，这里显式区分"还没有"与"读到了"）。
+    /// </remarks>
+    private AppSettings? TryReadSettings()
+    {
+        try
+        {
+            return Services.Settings.Current;
+        }
+        catch (AppServicesUnavailableException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>读取当前仓库根目录；未初始化时返回 <see langword="null"/>。</summary>
+    /// <returns>当前仓库根目录；取不到时为 <see langword="null"/>。</returns>
+    private string? TryReadCurrentRootPath() => TryReadSettings()?.RootPath;
 
     /// <inheritdoc/>
     public override Task<string?> RollbackAsync(CancellationToken ct)

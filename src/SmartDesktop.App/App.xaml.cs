@@ -41,14 +41,14 @@ public partial class App : Application
 
         if (AppServicesLoader.HasFlag(args, "--elevated-apply"))
         {
-            // 提权子进程入口属于 B / F 轨道（7.5），E 轨不实现。
-            MessageBox.Show(
-                "这一步需要由授权子进程完成，当前版本还没有接上。",
-                Copy.NotReady,
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            // 提权子进程入口（B 轨交付，DESIGN.md 2.2 / 7.5）。
+            // App 层不得直接引用 ElevatedApplyRunner（8.4），因此按方法名反射调用组合根入口。
+            if (!AppServicesLoader.TryRunElevatedApply(args, out int exitCode))
+            {
+                exitCode = 1;
+            }
 
-            Shutdown();
+            Shutdown(exitCode);
             return;
         }
 
@@ -60,10 +60,13 @@ public partial class App : Application
             return;
         }
 
+        _windowHost = new WindowHost();
+
         IAppServices loaded;
         try
         {
-            loaded = AppServicesLoader.Load(args);
+            // 延迟解析：未初始化或某项能力未交付都不再让进程退出，改为用到时才报。
+            loaded = AppServicesLoader.LoadForStartup(args, _windowHost);
         }
         catch (AppServicesUnavailableException ex)
         {
@@ -72,8 +75,7 @@ public partial class App : Application
             return;
         }
 
-        _windowHost = new WindowHost();
-        _services = WithWindowHost(loaded, _windowHost);
+        _services = loaded;
 
         _windowHost.Configure(CreateMainWindow, () => new WizardWindow(new WizardViewModel(_services!)));
 
@@ -81,8 +83,8 @@ public partial class App : Application
 
         _singleInstance.StartListening(_ => Dispatcher.Invoke(() => _windowHost.ShowMainWindow()));
 
-        ShowFloatingBall();
-
+        // 悬浮球与主窗口都依赖仓库根目录，未初始化时取不到；
+        // 因此改由 RunStartupFlowAsync 在确认已初始化之后再创建。
         await RunStartupFlowAsync(args).ConfigureAwait(true);
     }
 
@@ -93,31 +95,13 @@ public partial class App : Application
         base.OnExit(e);
     }
 
-    private static IAppServices WithWindowHost(IAppServices source, IWindowHost windows) => new AppServices(
-        source.KnownFolders,
-        source.ShellRefresh,
-        source.ShortcutParser,
-        source.ShortcutScanner,
-        source.Library,
-        source.Desktops,
-        source.FileMigration,
-        source.Startup,
-        source.Health,
-        source.Elevation,
-        source.Settings,
-        source.WindowStyles,
-        source.DesktopLinks,
-        source.LibraryItems,
-        source.Repository,
-        source.FileSystem,
-        source.Shell,
-        source.FolderPicker,
-        source.Dialogs,
-        source.ElevationPayloads,
-        windows);
-
     private void ShowFloatingBall()
     {
+        if (_ballWindow is not null)
+        {
+            return;
+        }
+
         var viewModel = new FloatingBallViewModel(_services!);
         _ballWindow = new FloatingBallWindow(viewModel, _services!.WindowStyles);
         _ballWindow.Closed += (_, _) => Shutdown();
@@ -138,18 +122,30 @@ public partial class App : Application
 
     private async Task RunStartupFlowAsync(string[] args)
     {
-        HealthReport? report = null;
+        HealthReport? report = await TryCheckHealthAsync().ConfigureAwait(true);
 
-        try
+        if (report is null || !report.IsInitialized)
         {
-            report = await Task.Run(() => _services!.Health.Check()).ConfigureAwait(true);
-        }
-        catch (Exception ex)
-        {
-            _services!.Dialogs.ShowError("启动检查失败", ex.Message);
+            // 4.x：未初始化时先走向导。
+            // 此时不创建悬浮球与主窗口：二者都要读仓库根目录，未初始化时取不到。
+            _windowHost!.ShowWizard(allowCancel: true);
+
+            // 向导第 1 步建好仓库后，延迟解析的契约即可成功；重新检查一次。
+            report = await TryCheckHealthAsync().ConfigureAwait(true);
         }
 
-        if (report is not null && report.IsInitialized && report.RequiresFallback)
+        if (report is null || !report.IsInitialized)
+        {
+            // 向导被中断且仓库仍未建好：没有可管理的桌面，直接退出。
+            _services!.Dialogs.ShowInfo(
+                "还没初始化",
+                "初始化没有完成，程序先退出了。\n下次打开时会重新走向导。");
+
+            Shutdown();
+            return;
+        }
+
+        if (report.RequiresFallback)
         {
             // 5.5：仓库盘不可用时自动回退原桌面并提示。
             string? fallbackError = null;
@@ -168,16 +164,32 @@ public partial class App : Application
             }
         }
 
-        if (report is null || !report.IsInitialized)
-        {
-            // 4.x：未初始化时先走向导。
-            _windowHost!.ShowWizard(allowCancel: true);
-            await _ballWindow!.RefreshAsync().ConfigureAwait(true);
-        }
+        ShowFloatingBall();
 
         if (!AppServicesLoader.HasFlag(args, "--tray"))
         {
             _windowHost!.ShowMainWindow();
+        }
+    }
+
+    /// <summary>执行一次健康检查；未初始化导致契约取不到时返回 <see langword="null"/>。</summary>
+    /// <returns>检查结果；仓库尚未初始化时为 <see langword="null"/>。</returns>
+    private async Task<HealthReport?> TryCheckHealthAsync()
+    {
+        try
+        {
+            return await Task.Run(() => _services!.Health.Check()).ConfigureAwait(true);
+        }
+        catch (AppServicesUnavailableException)
+        {
+            // 未初始化：需要仓库根目录的契约取不到，健康检查本身跑不起来。
+            // 这不是故障，按 4.x 走向导。
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _services!.Dialogs.ShowError("启动检查失败", ex.Message);
+            return null;
         }
     }
 }
