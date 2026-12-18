@@ -870,11 +870,11 @@ winget install JRSoftware.InnoSetup
 
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
-| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`;Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
+| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`;Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
 | **B Shell 互操作** | `Core/Shell/**` | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
-| **E UI** | `App/**` | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
+| **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
 | **F 打包安装** | `installer/**`、`build/**` | Inno Setup 脚本、单文件发布脚本、卸载还原逻辑 | 干净虚拟机安装 / 卸载,验证自启项与桌面路径还原 |
 
 ### 9.2 接口先行原则

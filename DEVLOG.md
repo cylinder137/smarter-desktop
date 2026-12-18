@@ -62,6 +62,25 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] 补齐测试目录所有权(A / E 轨)
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:9.1 轨道表只列了 `src/` 下的目录,未覆盖 `tests/`。现有测试项目 `tests/SmartDesktop.Core.Tests` 无人认领,E 轨做 UI 时按 9.2「需要 Mock 时在各自测试项目里写假实现」将无处安放假实现,易造成假实现混进 Core 或污染 A 轨的测试项目。
+- **改动内容**:9.1 轨道表 A 轨行增列 `tests/SmartDesktop.Core.Tests/**`;E 轨行增列 `tests/SmartDesktop.App.Tests/**`(新建项目,归 E 轨,假实现只放此处,不得进入 Core)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L873 | 9.1 轨道表 A 轨行增列 `tests/SmartDesktop.Core.Tests/**` |
+  | `DESIGN.md` | L877 | 9.1 轨道表 E 轨行增列 `tests/SmartDesktop.App.Tests/**` |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号还原两行表格。
+- **验证**:检索 9.1 表格,6 条轨道的负责文件列已无未归属目录;Core 与 App 的测试归属互不重叠。
+
+---
+
+
+
 ### [DOC] Wave 2 前置修订:IDesktopService 归属、组合根、T-01 关闭、AppSettings 补齐
 
 - **提交**:与本条记录同一提交
