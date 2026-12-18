@@ -20,16 +20,25 @@ namespace SmartDesktop.Core.Desktops;
 /// <strong>Rename</strong> 只改显示名，不动磁盘目录名（3.1 显示名与目录名解耦）。
 /// </para>
 /// <para>
-/// <strong>Delete</strong> 按 5.6：先备份全部 .lnk 进 links → 询问（由 UI 层把 <c>keepFiles</c> 传进来）→
-/// 保留则归档非快捷方式文件到 <c>files\&lt;同名&gt;</c> 子目录 → 删的是当前桌面则<strong>先切到备用桌面并确认成功</strong>
-/// → 最后才删桌面文件夹与 JSON 条目。文件仓库桌面不可删除。
+/// <strong>Delete</strong> 的执行顺序：只读校验 → 删的是当前桌面则<strong>先切到备用桌面并确认成功</strong>
+/// → 备份全部 .lnk 进 links → 保留则归档非快捷方式文件到 <c>files\&lt;同名&gt;</c> 子目录
+/// → 删除桌面文件夹 → 重新读取后移除 JSON 条目。文件仓库桌面不可删除。
 /// </para>
 /// <para>
-/// <strong>为什么"先切换、后删除"</strong>：5.6 把"切到默认/剩余桌面"列在删除之后，但那是<strong>结果要求</strong>而不是
-/// 执行顺序。删除当前桌面时系统桌面路径仍指向待删目录，若先删目录再切换，一旦切换失败，系统与两个
-/// <c>currentDesktopId</c> 就会指向一个已不存在的目录，且调用方收不到失败（<c>Delete</c> 无返回值）。
-/// 因此实现上把切换前置：切换失败即抛 <see cref="IOException"/> 中止，<strong>旧目录、JSON 条目与设置全部保持原样</strong>；
-/// 切换成功后再删目录，此时系统桌面已不再指向它。
+/// <strong>为什么把切换前置到所有变更动作之前</strong>：5.6 把"切到默认/剩余桌面"列在删除之后，
+/// 但那是<strong>结果要求</strong>而不是执行顺序。删除当前桌面时系统桌面路径仍指向待删目录，
+/// 若先删目录再切换，一旦切换失败，系统与两个 <c>currentDesktopId</c> 就会指向一个已不存在的目录，
+/// 且调用方收不到失败（<c>Delete</c> 无返回值）。
+/// </para>
+/// <para>
+/// 更进一步：备份会往 links 写副本、归档会把普通文件<strong>移出</strong>待删桌面，两者都是变更动作。
+/// 若它们先执行、切换后失败，待删桌面里的文件已被搬进 <c>files</c>，"中止删除"就名不副实。
+/// 因此<strong>切换之前只做只读校验与意图日志</strong>：切换失败即抛 <see cref="IOException"/> 中止，
+/// 待删桌面零改动（目录、文件、links、JSON 条目、设置全部原样）。
+/// </para>
+/// <para>
+/// 切换成功之后的各步若失败，仍中止删除：待删桌面目录与 JSON 条目保留，
+/// 只是当前桌面已切到备用桌面（有效且安全的状态），异常消息里会写明。
 /// </para>
 /// <para>
 /// <strong>SwitchTo</strong> 严格按 5.3 的六步：校验 → 同步 .lnk → 改已知文件夹路径 → 刷新 Shell →
@@ -208,26 +217,15 @@ public sealed class DesktopService : IDesktopService
             // 7.7：破坏性操作先写意图日志再执行。
             AppLog.Intent(AppLogCategories.Desktops, "DeleteDesktop", $"id={target.Id} path={target.Path} keepFiles={keepFiles}");
 
-            // 5.6 第 1 步：备份该桌面全部 .lnk 进 links（缺失则补入并记录来源路径）。
-            if (!BackupShortcuts(target))
-            {
-                // AC-05 要求删除后全部 .lnk 可在 links 中找到；备份不全就不许往下删。
-                throw new IOException(
-                    $"「{target.DisplayName}」中有快捷方式备份失败，为避免丢失数据已中止删除；请检查日志后重试。");
-            }
-
-            // 5.6 第 2~3 步：保留则归档非快捷方式文件到 files\<同名> 子目录。
-            if (keepFiles && !ArchiveNonShortcutFiles(target))
-            {
-                // 归档有失败项时绝不能删桌面文件夹，否则就是丢数据（5.6 的"可恢复"承诺）。
-                throw new IOException(
-                    $"「{target.DisplayName}」中有文件归档失败，为避免丢失数据已中止删除；请检查日志后重试。");
-            }
-
-            // 5.6 第 4 步：**先切换、后删除**。
-            // 删除的是当前桌面时，系统桌面路径此刻仍指向待删目录；若先删目录再切换，一旦切换失败，
-            // 系统与两个 currentDesktopId 就会指向一个已经不存在的目录，且调用方收不到失败。
-            // 因此这里先切到备用桌面并确认成功，失败则整体中止：旧目录、JSON 条目与设置全部保持原样。
+            // 5.6 第 4 步（**前置到所有变更动作之前**）：删的是当前桌面 → 先切到备用桌面并确认成功。
+            //
+            // 为什么必须排在备份与归档之前：
+            //   备份会往 links 写副本、归档会把普通文件**移出**待删桌面——两者都是变更动作。
+            //   若它们先执行、切换后失败，待删桌面里的文件就已被搬进 files，"中止删除"名不副实。
+            //   因此切换之前只做只读校验与意图日志，切换失败时待删桌面**零改动**。
+            //
+            // 切换之后的各步（备份 / 归档 / 删目录）若失败，仍中止删除：待删桌面目录与 JSON 条目保留，
+            // 只是当前桌面已经切到备用桌面——这是一个有效且安全的状态，异常消息里会写明。
             bool deletedCurrent =
                 string.Equals(document.CurrentDesktopId, target.Id, StringComparison.Ordinal)
                 || string.Equals(_settings.Current.CurrentDesktopId, target.Id, StringComparison.Ordinal);
@@ -248,14 +246,32 @@ public sealed class DesktopService : IDesktopService
 
                 if (!SwitchTo(fallback.Id, out string? switchError))
                 {
-                    AppLog.Error(AppLogCategories.Desktops, 
+                    AppLog.Error(AppLogCategories.Desktops,
                         $"删除中止：切换到备用桌面「{fallback.DisplayName}」失败（{switchError}）；" +
-                        $"原桌面目录、JSON 条目与 currentDesktopId 均保持不变。");
+                        "待删桌面的目录、文件、links、JSON 条目与 currentDesktopId 均未改动。");
 
                     throw new IOException(
                         $"已中止删除：切换到备用桌面「{fallback.DisplayName}」失败（{switchError}）。" +
                         "原桌面与设置均未改动，请稍后重试。");
                 }
+            }
+
+            // 5.6 第 1 步：备份该桌面全部 .lnk 进 links（缺失则补入并记录来源路径）。
+            if (!BackupShortcuts(target))
+            {
+                // AC-05 要求删除后全部 .lnk 可在 links 中找到；备份不全就不许往下删。
+                throw new IOException(
+                    $"「{target.DisplayName}」中有快捷方式备份失败，为避免丢失数据已中止删除；请检查日志后重试。" +
+                    (deletedCurrent ? "注意：当前桌面已切换到备用桌面，待删桌面本身仍然保留。" : string.Empty));
+            }
+
+            // 5.6 第 2~3 步：保留则归档非快捷方式文件到 files\<同名> 子目录。
+            if (keepFiles && !ArchiveNonShortcutFiles(target))
+            {
+                // 归档有失败项时绝不能删桌面文件夹，否则就是丢数据（5.6 的"可恢复"承诺）。
+                throw new IOException(
+                    $"「{target.DisplayName}」中有文件归档失败，为避免丢失数据已中止删除；请检查日志后重试。" +
+                    (deletedCurrent ? "注意：当前桌面已切换到备用桌面，待删桌面本身仍然保留。" : string.Empty));
             }
 
             // 5.6 第 3/4 步：删除桌面文件夹（此时系统桌面已不再指向它）。

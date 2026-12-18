@@ -62,6 +62,31 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 返工:切换前置到所有变更动作之前(keepFiles=true 归档不得早于切换)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`
+- **改动原因**:验收方第二轮审查指出:`keepFiles=true` 时**归档早于切换**。上一版顺序是
+  "备份 → 归档 → 切换 → 删目录",若切换失败,待删桌面目录与清单虽保留,普通文件却已被移入 `files`,
+  与"中止删除、原状保持"的承诺不符;且新增的切换失败用例只覆盖了 `keepFiles:false`。
+- **改动内容**:`Delete` 改为 **只读校验 → 切换(仅当删的是当前桌面) → 备份 .lnk → 归档 → 删目录 → 重新读取后删条目**。
+  切换之前**不做任何变更动作**(不备份、不归档、不删),因此切换失败时待删桌面零改动:
+  目录、其中的文件、links、JSON 条目、两个 `currentDesktopId` 全部原样,**无需回滚**。
+  切换成功之后的各步若失败仍中止删除:待删桌面目录与 JSON 条目保留,当前桌面已切到备用桌面
+  (有效且安全的状态),异常消息里明确写出。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L21-L44 | 类注释改为完整的新顺序说明 + 理由 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L202-L286 | `Delete` 把切换块前移到备份/归档之前;备份/归档的异常消息补"当前桌面已切换"提示 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L326-L367 | 新增:`keepFiles=true` + 切换失败 → 文件仍在原桌面、files 无归档子目录、links 无新副本 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L368-L394 | 新增:`keepFiles=true` + 当前桌面 → 切换成功后归档并删除的完整路径 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L395-L425 | 新增:切换成功后归档失败 → 中止删除、待删桌面保留、当前桌面已切到备用桌面 |
+- **回滚方式**:`git revert <本提交>`;会退回"备份 → 归档 → 切换"的顺序(审查已判定不安全),回滚前请确认。
+- **验证**:`dotnet build` 0 错 0 警告;Desktops 定向测试 26 通过。
+- **遗留**:本轮顺序与 DESIGN 5.6 的步骤文字仍不一致(5.6 写作"备份 → 询问 → 归档/删除 → 切当前桌面"),
+  按项目规则须由 DOC 轨先出 ADR-20 更新设计,再由 D 轨做代码收口。D 轨不写 `docs/**`,草稿已提交给验收方。
+
 ### [D] 集成:切换到 B2 统一日志入口 AppLog(7.7),删除 D 轨临时 MigrationLog
 
 - **提交**:与本条记录同一提交

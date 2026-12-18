@@ -324,6 +324,106 @@ public sealed class DesktopServiceTests
     }
 
     [Fact]
+    public void Delete_keepFiles为true且切换失败_文件仍在原桌面且未进files()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition defaultDesktop = harness.Service.Create(RepositoryLayout.DefaultDesktopDisplayName);
+        DesktopDefinition current = harness.Service.Create("当前");
+
+        string target = harness.Dir.Combine("app.exe");
+        File.WriteAllText(target, "payload");
+        LnkFixture.Create(current.Path, "App.lnk", target);
+        string note = Path.Combine(current.Path, "笔记.txt");
+        File.WriteAllText(note, "note");
+
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = current.Id });
+
+        // 让切换到备用桌面在 5.3 第 3 步失败。
+        harness.KnownFolders.FailNextSet = true;
+
+        IOException ex = Assert.Throws<IOException>(() => harness.Service.Delete(current.Id, keepFiles: true));
+
+        Assert.Contains("已中止删除", ex.Message);
+
+        // 审查修复：切换前置到所有变更动作之前 → 切换失败时待删桌面零改动。
+        Assert.True(Directory.Exists(current.Path));
+        Assert.True(File.Exists(note));
+        Assert.Equal("note", File.ReadAllText(note));
+        Assert.True(File.Exists(Path.Combine(current.Path, "App.lnk")));
+
+        // 归档没有发生：files 下不得出现归档子目录。
+        string filesDirectory = RepositoryLayout.GetFilesDirectory(harness.Root);
+        Assert.Empty(Directory.GetDirectories(filesDirectory));
+        Assert.Empty(Directory.GetFiles(filesDirectory));
+
+        // 备份也没有发生：切换之前不做任何变更动作，links 里不得出现新副本。
+        Assert.Empty(harness.Library.GetItems());
+        Assert.Empty(Directory.GetFiles(RepositoryLayout.GetLinksDirectory(harness.Root)));
+
+        Assert.Contains(harness.Service.GetDesktops(), d => d.Id == current.Id);
+        Assert.Equal(current.Id, harness.Settings.Current.CurrentDesktopId);
+        Assert.True(Directory.Exists(defaultDesktop.Path));
+    }
+
+    [Fact]
+    public void Delete_keepFiles为true且当前桌面_切换成功后归档并删除()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition defaultDesktop = harness.Service.Create(RepositoryLayout.DefaultDesktopDisplayName);
+        DesktopDefinition current = harness.Service.Create("工作桌面");
+
+        string target = harness.Dir.Combine("app.exe");
+        File.WriteAllText(target, "payload");
+        LnkFixture.Create(current.Path, "App.lnk", target);
+        File.WriteAllText(Path.Combine(current.Path, "笔记.txt"), "note");
+
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = current.Id });
+
+        harness.Service.Delete(current.Id, keepFiles: true);
+
+        // 切换成功 → 归档 → 删除，全部按新顺序走完。
+        Assert.Equal(defaultDesktop.Id, harness.Settings.Current.CurrentDesktopId);
+        Assert.False(Directory.Exists(current.Path));
+        Assert.DoesNotContain(harness.Service.GetDesktops(), d => d.Id == current.Id);
+
+        string archive = Path.Combine(RepositoryLayout.GetFilesDirectory(harness.Root), "工作桌面");
+        Assert.True(File.Exists(Path.Combine(archive, "笔记.txt")));
+        Assert.False(File.Exists(Path.Combine(archive, "App.lnk")));
+        Assert.True(File.Exists(Path.Combine(RepositoryLayout.GetLinksDirectory(harness.Root), "App.lnk")));
+    }
+
+    [Fact]
+    public void Delete_切换成功后归档失败_中止删除且待删桌面保留()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition defaultDesktop = harness.Service.Create(RepositoryLayout.DefaultDesktopDisplayName);
+        DesktopDefinition current = harness.Service.Create("工作桌面");
+
+        string locked = Path.Combine(current.Path, "占用.txt");
+        File.WriteAllText(locked, "locked");
+        File.WriteAllText(Path.Combine(current.Path, "笔记.txt"), "note");
+
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = current.Id });
+
+        IOException ex;
+        using (FileStream _ = File.Open(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            ex = Assert.Throws<IOException>(() => harness.Service.Delete(current.Id, keepFiles: true));
+        }
+
+        Assert.Contains("已中止删除", ex.Message);
+
+        // 切换之后的失败：待删桌面目录与 JSON 条目必须保留，绝不删。
+        Assert.True(Directory.Exists(current.Path));
+        Assert.True(File.Exists(locked));
+        Assert.Contains(harness.Service.GetDesktops(), d => d.Id == current.Id);
+
+        // 当前桌面已切到备用桌面 —— 有效且安全的状态，异常消息里已写明。
+        Assert.Equal(defaultDesktop.Id, harness.Settings.Current.CurrentDesktopId);
+        Assert.True(Directory.Exists(defaultDesktop.Path));
+    }
+
+    [Fact]
     public void Delete_最后一个桌面_中止删除()
     {
         using var harness = new Harness(new TempDirectory());
