@@ -62,6 +62,28 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 引入 WPF-UI:ADR-021 + DESIGN 8.2 第三方依赖改白名单
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(自 `52ac29d` 切出,独立 worktree;另一路 E 轨工作正在 `sd-eui-wt` 进行,故另开分支避免互相踩踏)
+- **改动原因**:项目所有者决定用 [WPF-UI](https://github.com/lepoco/wpfui) 优化现有 UI 观感。8.2 原条款「第三方依赖**仅**允许 `Microsoft.VisualBasic.Core`」与引入第三方 NuGet 冲突,按铁律先改文档再改代码。所有者裁决:8.2 该条款的原始动机是「避免用户装完本程序还要再装第三方依赖」,而 8.7 的单文件自包含发布会把依赖一起打包,**该顾虑不成立**,故改为白名单。
+- **改动内容**:
+  1. 新增 `docs/adr/ADR-021-wpf-ui-appearance-dependency.md`:核验事实(WPF-UI 4.3.0 / MIT / 包内 `net8.0-windows7.0`,NuGet 判定 `net10.0-windows` 兼容 / net8+ 依赖仅 `WPF-UI.Abstractions >= 4.3.0` / 4.2.0、4.1.0、4.0.x、3.x 多数标 deprecated)、八条决策(白名单、Shell 约束不变、仅限 App 层、保留 MIT 许可副本、依赖必须随单文件发布打包、**悬浮球保持原生 Window**、主题改用 WPF-UI 体系、版本升级须留痕)、备选方案与回滚方式。
+  2. `DESIGN.md` 8.2 依赖表「第三方依赖」行改为白名单表述,并在 8.2 补充说明后追加「UI 外观库例外(ADR-21)」段(适用范围、打包前提、悬浮球例外)。
+  3. `DESIGN.md` 0.3 台账新增 ADR-21 行。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `docs/adr/ADR-021-wpf-ui-appearance-dependency.md` | 新增,共 64 行 | 第三方 UI 库白名单决策 |
+  | `DESIGN.md` | L61 | 0.3 台账新增 ADR-21 行 |
+  | `DESIGN.md` | L719 | 8.2「第三方依赖」行改为白名单 |
+  | `DESIGN.md` | L724 | 8.2 补充说明后追加「UI 外观库例外(ADR-21)」段 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号还原 `DESIGN.md` 三处并删除 ADR-021 文件。本条**只改文档,未改任何代码**,回滚不影响编译与测试。
+- **验证**:全文检索确认 `ADR-21` / `ADR-021` 在 0.3 台账、8.2 正文与 `docs/adr/` 三处编号一致;8.2 的 Shell 约束原文保持不变;未触碰 `src/` 与 `tests/` 任何代码(工作区 `git status` 仅含本条涉及文件)。
+
+---
+
 ### [E] 同步 main:端口与模型去重,改用 A2 冻结的正式契约
 
 - **提交**:与本条记录同一提交
