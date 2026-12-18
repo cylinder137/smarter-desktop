@@ -45,6 +45,18 @@ public static class AppServicesLoader
     /// <summary>命令行参数名：指定依赖提供者所在程序集。</summary>
     public const string ServicesOption = "--services";
 
+    /// <summary>命令行开关：提权子进程入口（B 轨交付，DESIGN.md 2.2 / 7.5）。</summary>
+    public const string ElevatedApplySwitch = "--elevated-apply";
+
+    /// <summary>命令行开关：卸载还原入口（F 轨「卸载还原逻辑」，DESIGN.md 8.7）。</summary>
+    public const string UninstallRestoreSwitch = "--uninstall-restore";
+
+    /// <summary>命令行开关：打印数据路径（F 轨卸载界面提示数据位置，DESIGN.md 8.7）。</summary>
+    public const string PrintDataPathsSwitch = "--print-data-paths";
+
+    /// <summary>命令行开关：请求常驻实例退出（F 轨卸载前置，避免强杀打断切换）。</summary>
+    public const string ExitSwitch = "--exit";
+
     /// <summary>Core 组合根的建议类型名（ADR-11）。</summary>
     public const string CoreProviderTypeName = "SmartDesktop.Core.Composition.CoreServiceProvider";
 
@@ -130,11 +142,39 @@ public static class AppServicesLoader
     /// <param name="args">进程启动参数。</param>
     /// <param name="exitCode">子进程退出码。</param>
     /// <returns>是否成功进入子进程执行路径。</returns>
-    /// <remarks>
-    /// App 层不得直接引用 <c>ElevatedApplyRunner</c>（8.4），因此按方法名反射调用组合根入口。
-    /// 组合根自己注入本地状态指针，保证子进程读到的仓库白名单根与父进程一致（ADR-14 / ADR-15）。
-    /// </remarks>
     public static bool TryRunElevatedApply(string[] args, out int exitCode)
+        => TryRunCoreEntryPoint(args, "RunElevatedApply", out exitCode);
+
+    /// <summary>
+    /// 以卸载还原身份执行（<c>CoreServiceProvider.RunUninstallRestore</c>，DESIGN.md 8.7）。
+    /// </summary>
+    /// <param name="args">进程启动参数。</param>
+    /// <param name="exitCode">进程退出码。</param>
+    /// <returns>是否成功进入卸载还原路径。</returns>
+    public static bool TryRunUninstallRestore(string[] args, out int exitCode)
+        => TryRunCoreEntryPoint(args, "RunUninstallRestore", out exitCode);
+
+    /// <summary>
+    /// 以数据路径打印身份执行（<c>CoreServiceProvider.PrintDataPaths</c>，DESIGN.md 8.7）。
+    /// </summary>
+    /// <param name="args">进程启动参数。</param>
+    /// <param name="exitCode">进程退出码。</param>
+    /// <returns>是否成功进入数据路径打印路径。</returns>
+    public static bool TryPrintDataPaths(string[] args, out int exitCode)
+        => TryRunCoreEntryPoint(args, "PrintDataPaths", out exitCode);
+
+    /// <summary>
+    /// 按方法名反射调用组合根上的进程入口方法（签名为 <c>int Method(string[] args)</c>）。
+    /// </summary>
+    /// <param name="args">进程启动参数。</param>
+    /// <param name="methodName">组合根上的入口方法名。</param>
+    /// <param name="exitCode">入口方法返回的退出码；未进入执行路径时为 <c>1</c>。</param>
+    /// <returns>是否成功进入执行路径。</returns>
+    /// <remarks>
+    /// App 层不得直接引用 <c>ElevatedApplyRunner</c> / <c>UninstallRestoreRunner</c> / <c>DataPathPrinter</c>（8.4），
+    /// 因此三个进程入口统一走这里。组合根自己注入本地状态指针，保证子进程读到的仓库白名单根与父进程一致（ADR-14 / ADR-15）。
+    /// </remarks>
+    private static bool TryRunCoreEntryPoint(string[] args, string methodName, out int exitCode)
     {
         ArgumentNullException.ThrowIfNull(args);
 
@@ -153,7 +193,7 @@ public static class AppServicesLoader
         }
 
         MethodInfo? method = providerType.GetMethod(
-            "RunElevatedApply",
+            methodName,
             BindingFlags.Public | BindingFlags.Instance,
             binder: null,
             types: [typeof(string[])],

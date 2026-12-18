@@ -62,6 +62,44 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 卸载还原三件套：`--uninstall-restore` / `--print-data-paths` / `--exit`
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/E-ui`（基线含 B-shell 本地合入 `413d33d`，**未推送**）
+- **改动原因**：F 轨（DESIGN.md 8.7 打包与分发 / 9.1 轨道划分）的硬前置，三项都卡住卸载流程。
+  1. **卸载还原没有入口，而且现有还原路径依赖仓库根**：`IHealthService` 的工厂要 `ISettingsStore` → 要 `RequireRepositoryRoot()`（`CoreServiceProvider.cs` L177-L180）。卸载时仓库盘可能已掉线、仓库目录可能已被用户删除，届时连 `IHealthService` 都解析不出来，桌面会一直指向一个即将消失的目录 —— 用户卸载后看到空白桌面。9.1 的 F 轨验收明确要验这条。
+  2. **8.7 的「提示数据位置 / 同时删除数据目录」拿不到仓库路径**：仓库根只记录在 `%LOCALAPPDATA%\SmartDesktop\state.json`（ADR-14），Inno Setup 是静态脚本，静态拿不到。
+  3. **进程常驻没有退出入口**：卸载只能强杀，可能打断正在进行的切换 / 迁移；且进程占着文件句柄时删文件会留下半删除状态。
+- **跨轨所有权说明（需知悉）**：8.7 的「卸载还原逻辑」按 9.1 属 **F 轨**交付物，本次按验收方安排由 **E 轨代做**。新增文件落在 `Core/Shell/**`（9.1 归 B 轨）与 `tests/SmartDesktop.Core.Tests/Shell/**`（9.5 归 B 轨）—— B 轨已收官（`main` @ `66b643a`），当前无并行写入；**F 轨开工时该部分已完成，不要重复实现**。
+- **改动内容**：
+  1. **`UninstallRestoreRunner`（新增，245 行）**：卸载还原入口。**只依赖本地状态指针（ADR-14）+ 已知文件夹读写 + Shell 刷新 + 自启**，三者都不需要仓库根目录，卸载场景始终可用。行为：把桌面重定向回 `originalDesktopPath`（该目录不存在时回退 `systemDefaultDesktopPath`）→ `NotifyAssociationsChanged()`；**始终**删除自启快捷方式（还原失败也删，否则会留下指向已删除程序的启动项）。**绝不做**：移动 / 复制 / 删除任何用户文件、不碰公共桌面、不读 `settings.json`、不要求管理员权限。幂等：桌面已指向原始位置时不再调用 `TrySetDesktopPath`。退出码：`0` 成功 / `1` 重定向失败 / `2` 指针未记录原始桌面（不动桌面）/ `3` 记录的目录都不存在（不动桌面）/ `4` 参数不含开关 / `5` 桌面已还原但自启清理失败（还原失败码优先）。
+  2. **`DataPathPrinter`（新增，216 行）**：数据路径打印入口，输出 `key=value`（CRLF、UTF-8 带 BOM，便于 Inno `LoadStringFromFile`）：`repositoryRoot` / `localDataDirectory` / `localStateFile` / `logDirectory` / `startupShortcut` / `originalDesktopPath` / `systemDefaultDesktopPath`。同时写标准输出；`--out <绝对路径>` 额外写文件（**相对路径一律拒绝**，与提权 payload 同一原则）。只读本地状态指针，仓库不可用时 `repositoryRoot` 输出空串。退出码：`0` / `2` 参数非法 / `3` 写文件失败。
+  3. **`CoreServiceProvider`**：L122-L153 新增 `RunUninstallRestore(string[])` 与 `PrintDataPaths(string[])` 两个进程入口（与 B 轨 `RunElevatedApply` 同构，App 靠方法名反射调用，8.4）。`RunUninstallRestore` 只解析 `IKnownFolderService` / `IShellRefreshService` / `IStartupService` —— 这三项工厂都不调用 `RequireRepositoryRoot()`。
+  4. **`AppServicesLoader`**：L49-L58 新增四个开关常量（`ElevatedApplySwitch` / `UninstallRestoreSwitch` / `PrintDataPathsSwitch` / `ExitSwitch`）；L145-L164 三个公开包装统一委托给新增的私有 `TryRunCoreEntryPoint(args, methodName, out exitCode)`（L177），反射调用组合根上签名为 `int Method(string[])` 的入口；原 `TryRunElevatedApply` 行为不变。
+  5. **`App.xaml.cs`**：L59-L79 在**单实例互斥体之前**处理三个新入口（卸载时程序可能正在运行、也可能已不在，不该抢互斥体、更不该弹界面）：`--uninstall-restore` / `--print-data-paths` 直接 `Shutdown(退出码)`；`--exit` 走 `RequestRunningInstanceExit`。L109 `StartListening` 回调由「一律唤起主窗口」改为 `OnActivationReceived`（L128），收到 `--exit` 时 `Dispatcher.Invoke(Shutdown)` 优雅退出。L147 新增 `RequestRunningInstanceExit`：无存活实例 → 幂等返回 `0`；否则转发参数并 `WaitForRelease(15s)`，确认进程退出才返回 `0`，否则 `1`（安装器应提示用户手动退出）。L42 提权分支改用常量。
+  6. **`SingleInstance`**：L105 新增 `IsRunning()`（`Mutex.TryOpenExisting` + 零等待 `WaitOne`；被遗弃的互斥体视为无存活实例；`UnauthorizedAccessException` 保守当作有实例）；L152 新增 `WaitForRelease(TimeSpan)`（100ms 轮询）。原有 `TryAcquire` / `TryForward` / 监听循环不变。
+  7. **测试**：Core 新增 `UninstallRestoreRunnerTests`（10 例：正常还原、已是原始位置、指针缺失、原始目录不存在回退系统默认、两者都不存在、重定向失败仍删自启、自启清理抛异常、还原失败优先、参数不含开关零副作用、重复执行幂等）与 `DataPathPrinterTests`（9 例：键齐全、空指针输出空值、`--out` 写文件、不带 `--out`、不含开关、相对路径拒绝、缺值拒绝、父路径是文件返回写入失败、指针文件缺失仍可输出）—— 全部走假实现，**不改真实桌面、不碰真实「启动」文件夹**。App 新增 `CoreEntryPointTests`（4 例）：验证三个入口的**反射接线**仍然成立（组合根改方法名会立刻失败），其中还原 / 提权入口只传**不含开关**的参数，Core 在参数校验阶段直接返回，零副作用。
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/UninstallRestoreRunner.cs` | 新增，共 245 行 | 卸载还原入口 |
+  | `src/SmartDesktop.Core/Shell/DataPathPrinter.cs` | 新增，共 216 行 | 数据路径打印入口 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L122-L153 | 新增 `RunUninstallRestore` / `PrintDataPaths` |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | L49-L58、L145-L164、L177 | 开关常量 + 三个包装 + 通用反射入口 |
+  | `src/SmartDesktop.App/App.xaml.cs` | L42、L59-L79、L109、L128-L166 | 三个新入口 + 激活回调识别 `--exit` |
+  | `src/SmartDesktop.App/Services/SingleInstance.cs` | L105-L180 | 新增 `IsRunning` / `WaitForRelease` |
+  | `tests/SmartDesktop.Core.Tests/Shell/UninstallRestoreRunnerTests.cs` | 新增，共 336 行 | 10 例 |
+  | `tests/SmartDesktop.Core.Tests/Shell/DataPathPrinterTests.cs` | 新增，共 170 行 | 9 例 |
+  | `tests/SmartDesktop.App.Tests/CoreEntryPointTests.cs` | 新增，共 95 行 | 4 例 |
+- **回滚方式**：`git revert <本提交>`；或删除两个 Core 新文件与三个测试文件，并还原 `CoreServiceProvider.cs` L122-L153、`AppServicesLoader.cs` L49-L58 / L145-L164 / L177、`App.xaml.cs` L42 / L59-L79 / L109 / L128-L166、`SingleInstance.cs` L105-L180 为改动前内容。
+- **验证**：`dotnet build SmartDesktop.sln` 0 错 0 警告；`dotnet test` **Core 270 通过**（基线 251 + 新增 19）、**App 67 通过**（基线 63 + 新增 4），无回退。
+- **注意事项**：
+  1. **未推送**（未获授权）。
+  2. **`--exit` 不等待进行中的切换 / 迁移**：当前没有「操作进行中」的全局状态可查，`Shutdown()` 不会等后台任务收尾。安装器应提示用户在无操作时卸载；后续如需严格保证，要先在 App 层加操作互斥标记。
+  3. **`SingleInstance` 的 `IsRunning` / `WaitForRelease` 没有单测**：依赖真实命名互斥体与命名管道，测试环境里可能出现「本机恰好有实例在跑」导致的偶发失败，故只做人工验证（见下条）。
+  4. **真机验收未做**：`--uninstall-restore` 会改真实桌面路径、`--exit` 会结束真实进程，两者都需要用户在场确认；本轮只做了不触碰系统状态的自动化验证。
+  5. **F 轨调用顺序建议**：先 `--print-data-paths --out <tmp>` 取路径 → `--exit`（等退出码 0）→ `--uninstall-restore`（退出码 0/2/3 视为桌面无需处理，1 与 5 需提示用户）→ 删程序文件 → 用户勾选才删 `repositoryRoot` 与 `localDataDirectory`。
+
 ### [E] 修复向导死锁：延迟解析 + 向导第 1 步解耦 + 提权子进程入口接线
 
 - **提交**：与本条记录同一提交

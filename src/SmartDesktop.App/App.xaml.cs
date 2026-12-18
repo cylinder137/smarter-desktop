@@ -39,7 +39,7 @@ public partial class App : Application
 
         string[] args = e.Args;
 
-        if (AppServicesLoader.HasFlag(args, "--elevated-apply"))
+        if (AppServicesLoader.HasFlag(args, AppServicesLoader.ElevatedApplySwitch))
         {
             // 提权子进程入口（B 轨交付，DESIGN.md 2.2 / 7.5）。
             // App 层不得直接引用 ElevatedApplyRunner（8.4），因此按方法名反射调用组合根入口。
@@ -49,6 +49,31 @@ public partial class App : Application
             }
 
             Shutdown(exitCode);
+            return;
+        }
+
+        // ── F 轨卸载流程的三个入口（DESIGN.md 8.7）──────────────────────────
+        // 都必须在单实例互斥体之前处理：卸载时程序本体可能正在运行（--exit 要把请求转给它），
+        // 也可能已经不在了（此时不该抢互斥体，更不该弹任何界面）。
+
+        if (AppServicesLoader.HasFlag(args, AppServicesLoader.UninstallRestoreSwitch))
+        {
+            // 还原原始桌面 + 删除自启快捷方式；只读本地状态指针，不需要仓库根目录。
+            Shutdown(AppServicesLoader.TryRunUninstallRestore(args, out int restoreCode) ? restoreCode : 1);
+            return;
+        }
+
+        if (AppServicesLoader.HasFlag(args, AppServicesLoader.PrintDataPathsSwitch))
+        {
+            // 打印仓库根 / 本地数据目录等路径，供卸载界面提示数据位置与「同时删除数据目录」复选框使用。
+            Shutdown(AppServicesLoader.TryPrintDataPaths(args, out int printCode) ? printCode : 1);
+            return;
+        }
+
+        if (AppServicesLoader.HasFlag(args, AppServicesLoader.ExitSwitch))
+        {
+            // 请常驻实例优雅退出并等它真的退出，避免卸载时强杀打断切换/迁移。
+            Shutdown(RequestRunningInstanceExit(args));
             return;
         }
 
@@ -81,7 +106,7 @@ public partial class App : Application
 
         ThemeManager.Apply(AppTheme.System);
 
-        _singleInstance.StartListening(_ => Dispatcher.Invoke(() => _windowHost.ShowMainWindow()));
+        _singleInstance.StartListening(OnActivationReceived);
 
         // 悬浮球与主窗口都依赖仓库根目录，未初始化时取不到；
         // 因此改由 RunStartupFlowAsync 在确认已初始化之后再创建。
@@ -93,6 +118,46 @@ public partial class App : Application
     {
         _singleInstance?.Dispose();
         base.OnExit(e);
+    }
+
+    /// <summary>收到后续实例转发来的参数。</summary>
+    /// <param name="args">转发来的启动参数。</param>
+    /// <remarks>
+    /// <c>--exit</c>（F 轨卸载前置）走优雅退出；其余参数按 2.2 唤起主窗口。
+    /// </remarks>
+    private void OnActivationReceived(string[] args)
+    {
+        if (AppServicesLoader.HasFlag(args, AppServicesLoader.ExitSwitch))
+        {
+            Dispatcher.Invoke(Shutdown);
+            return;
+        }
+
+        Dispatcher.Invoke(() => _windowHost!.ShowMainWindow());
+    }
+
+    /// <summary>请求常驻实例退出，并等它真的退出。</summary>
+    /// <param name="args">本实例的启动参数（转发给常驻实例）。</param>
+    /// <returns>退出码：<c>0</c> 表示已确认没有存活实例；<c>1</c> 表示转发失败或等待超时。</returns>
+    /// <remarks>
+    /// 卸载时进程还占着文件句柄会导致半删除状态，因此必须确认进程退出。
+    /// 本方法<strong>不等待进行中的切换 / 迁移完成</strong> —— 当前没有"操作进行中"的全局状态可查，
+    /// 安装器应提示用户在无操作时卸载。
+    /// </remarks>
+    private static int RequestRunningInstanceExit(string[] args)
+    {
+        if (!SingleInstance.IsRunning())
+        {
+            // 没有常驻实例：幂等成功，卸载脚本可以无条件调用。
+            return 0;
+        }
+
+        if (!SingleInstance.TryForward(args, TimeSpan.FromSeconds(3)))
+        {
+            return 1;
+        }
+
+        return SingleInstance.WaitForRelease(TimeSpan.FromSeconds(15)) ? 0 : 1;
     }
 
     private void ShowFloatingBall()
