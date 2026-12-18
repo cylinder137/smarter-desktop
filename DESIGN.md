@@ -1,0 +1,965 @@
+# Smart Desktop 设计文档
+
+| 项目 | 内容 |
+| --- | --- |
+| 项目代号 | SmartDesktop |
+| 文档版本 | v0.1(设计冻结候选) |
+| 状态 | 待评审;评审通过后冻结为 v1.0,后续变更须走 ADR 流程 |
+| 目标平台 | Windows 10 22H2 及以上 / Windows 11,x64 |
+| 技术栈 | C# / .NET 10 / WPF / Inno Setup 6.x(定调见第 8 章) |
+| 文档定位 | 本项目唯一设计事实来源(SSOT)。代码与本文冲突时以本文为准 |
+
+> 本文档面向多 Agent 协作开发编写:关键设计给出**为什么**与**怎么做**,接口给出可直接落地的签名草案,模块划分给出**文件所有权边界**以避免并行开发时的冲突。
+
+---
+
+## 0. 文档说明
+
+### 0.1 目的与读者路径
+
+- **新加入的开发 Agent**:读第 0 章 → 第 2 章(架构)→ 第 3 章(数据模型)→ 第 8 章(技术栈)→ 第 9 章(协作指南)。
+- **实现具体模块的 Agent**:读对应功能章节 + 第 8.4 节接口契约 + 第 9.2 节所有权表。
+- **测试人员**:读第 4、5、6 章(功能规格)与第 10 章(测试要点)。
+
+### 0.2 术语表
+
+| 术语 | 含义 |
+| --- | --- |
+| 【桌面】/ 虚拟桌面 | 本程序管理的**一个文件夹**,其路径可被设为系统桌面根目录。注意:与 Windows 11 任务视图中的"虚拟桌面"无关,本程序不操作任务视图 |
+| 桌面根路径 | 系统当前用户的桌面文件夹绝对路径(FOLDERID_Desktop),本程序可动态切换 |
+| 公共桌面 | C:\Users\Public\Desktop,内容对所有用户显示;Explorer 将公共桌面与用户桌面**合并渲染** |
+| 链接库 (links) | 全局快捷方式唯一副本库,位于 <root>\links,内部 .lnk 是唯一真源 |
+| 桌面清单 | 某个【桌面】包含哪些链接的清单,存于 desktops.json |
+| 仓库根目录 | 用户初始化时选定的目录,如 D:\SmartDesktop |
+| 文件仓库 | 特殊【桌面】,对应 <root>\files,既存放迁入的普通文件,又是删除桌面时的归档区 |
+| 通用项 | 仍留在公共桌面中的快捷方式,天然出现在**所有**桌面 |
+
+### 0.3 关键设计决策台账(ADR 摘要)
+
+| # | 决策 | 理由 | 状态 |
+| --- | --- | --- | --- |
+| ADR-01 | 链接模型:全局唯一副本 + 每桌面清单 | 避免同一 .lnk 存在多处副本导致状态漂移 | 已定 |
+| ADR-02 | 切换策略:保守(校验 + 健康检查 + 回退) | D/E 盘未就绪时桌面会直接空白 | 已定 |
+| ADR-03 | 公共桌面:初始化时逐项由用户决定归属 | 兼顾"桌面纯净"与"尽量免提权" | 已定 |
+| ADR-04 | 普通文件:经用户逐项同意后才迁入 files | 移动用户文件不可逆,必须显式授权 | 已定 |
+| ADR-05 | 技术栈:.NET 10 + WPF + Inno Setup | Shell 互操作直接、单文件部署、安装体验可控 | 已定 |
+| ADR-06 | v1 不含壁纸与图标自定义 | 控制工期,核心链路优先 | 已定 |
+| ADR-07 | files 双重身份:文件仓库 + 归档区 | 用户明确要求 | 已定 |
+| ADR-08 | 链接库提供"更新"动作 + 全量可达性核验 | 用户明确要求 | 已定 |
+| ADR-09 | 删除桌面:先备份 .lnk 到 links,普通文件归档到 files | 防止误删导致数据不可恢复 | 已定 |
+
+### 0.4 术语与实现的对应约定
+
+- 全文出现的 `<root>` 指仓库根目录;`%USERPROFILE%` 指当前用户配置文件目录。
+- 代码块中的路径一律为**逻辑路径**,实现时用 `Environment.SpecialFolder` / `SHGetKnownFolderPath` 取真实值,不得硬编码用户名。
+- 本文档中的 C# 代码是**签名草案**,用于对齐接口;实现细节以官方 API 文档为准,并在实现时补充引用注释。
+
+---
+
+## 1. 项目目标
+
+### 1.1 一句话目标
+
+让 Windows 桌面变成**可切换、可管理、可卸载**的形态:文件本体搬离 C 盘,桌面按场景分套,切换一次即可整套换装。
+
+### 1.2 要解决的问题
+
+1. C 盘空间被桌面上的大文件(安装包、素材、临时文件)持续占用,而这些文件其实不该待在桌面。
+2. 桌面图标混杂:工作 / 游戏 / 私人场景的快捷方式混在一起,数量膨胀后失去可读性。
+3. 切换场景需要手动整理桌面,成本高。
+
+### 1.3 v1 范围
+
+**做**:
+
+- 初始化向导:选根目录 → 挪走桌面文件 → 快捷方式入库 → 收拾公共桌面 → 建立默认桌面。
+- 开机自启(默认开启,可在设置关闭)。
+- 悬浮球:无边框置顶,悬停展开【桌面】下拉列表 + 【管理】入口。
+- 桌面切换:切换系统桌面根路径并刷新,免重启 explorer。
+- 主程序:桌面增删改查与切换、快捷方式库管理、更新链接库 + 可达性核验、设置。
+- 健康检查与回退:仓库盘不可用时自动恢复系统默认桌面。
+
+**不做(v1 明确排除)**:
+
+- 壁纸随桌面切换、桌面文件夹自定义图标、任务视图虚拟桌面编排。
+- 多用户 / 域环境下的跨用户切换。
+- 云同步、多机漫游、快捷方式目标内容的实际启动与运行检测。
+- 自动化脚本 / CLI(留接口,v1 不暴露)。
+
+### 1.4 成功判据
+
+| 编号 | 判据 |
+| --- | --- |
+| AC-01 | 初始化后,原私人桌面与公共桌面中不再有非快捷方式文件(用户已确认迁移的部分) |
+| AC-02 | 任意两个【桌面】之间切换耗时 < 1.5 秒,且桌面图标正确刷新、无需重启 explorer |
+| AC-03 | 仓库所在磁盘不可用时,程序在启动 5 秒内自动恢复系统默认桌面并给出提示 |
+| AC-04 | "更新链接库"一次扫描可正确完成去重、取最新、可达性核验,并输出可读的变更报告 |
+| AC-05 | 删除任一【桌面】后,其内全部 .lnk 在 links 中有备份,普通文件可在 files 中找到 |
+| AC-06 | 卸载后系统桌面路径、开机自启项均被还原,不残留脏状态 |
+
+---
+
+## 2. 架构总览
+
+### 2.1 分层图
+
+```text
+┌──────────────────────────────────────────────────────────────┐
+│  SmartDesktop.App (net10.0-windows, WPF)                     │
+│  ├─ 悬浮球窗口 (FloatingBall)      ├─ 主程序窗口 (MainWindow) │
+│  ├─ 初始化向导窗口 (Wizard)        └─ 提权子进程入口          │
+└───────────────┬──────────────────────────────────────────────┘
+                │ 只依赖 Contracts 接口,禁止直接 P/Invoke
+┌───────────────▼──────────────────────────────────────────────┐
+│  SmartDesktop.Core (net10.0-windows, 无 UI)                  │
+│  ├─ Models      数据模型与 JSON Schema                        │
+│  ├─ Storage     原子读写、版本迁移、并发锁                    │
+│  ├─ Shell       KnownFolder / ChangeNotify / Startup / UAC    │
+│  ├─ Shortcuts   .lnk 解析、目标规范化、版本判定、可达性核验    │
+│  ├─ Sync        扫描、去重、同步、回填、报告                   │
+│  ├─ Migration   普通文件迁移、桌面删除归档、备份               │
+│  └─ Contracts   跨模块接口(唯一对外契约面)                   │
+└───────────────┬──────────────────────────────────────────────┘
+                │
+┌───────────────▼──────────────────────────────────────────────┐
+│  Shell32 / ole32 / shlwapi / Windows Registry / File IO      │
+└──────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 进程与窗口模型
+
+- **单实例**:主进程使用命名互斥体 `Mutex` 保证唯一实例;第二个实例把激活参数转发给已有实例,直接唤起主窗口。
+- **两个主窗口 + 一个向导窗口**:
+  - 悬浮球窗口:`AllowsTransparency=true`、`WindowStyle=None`、`ShowInTaskbar=false`、`Topmost=true`,并追加扩展窗口样式 `WS_EX_NOACTIVATE`(点击不抢焦点,不打断用户当前输入)。鼠标进入即展开下拉列表。
+  - 主程序窗口:常规窗口,承载桌面管理、快捷方式库、设置三个页签。
+  - 初始化向导:模态窗口,只在未初始化或用户主动"重新初始化"时出现。
+- **提权子进程**:同一可执行文件以 `--elevated-apply <payload.json>` 参数重新启动并提权,用于修改公共桌面(删除 `C:\Users\Public\Desktop` 下文件)。父进程用 `ProcessStartInfo{Verb="runas"}` 启动,子进程把结果写入 payload 同目录的 result 文件,由父进程轮询读取。
+
+### 2.3 核心数据流
+
+1. **入库流**:扫描源(各虚拟桌面目录 / 旧私人桌面 / 公共桌面)→ 解析 .lnk → 目标规范化 → 与 links.json 比对(去重、取最新)→ 复制副本进 links → 写 links.json。
+2. **切换流**:选择桌面 → 校验目录可访问 → 按 desktops.json 的链接 ID 集合同步该桌面目录下的 .lnk → SHSetKnownFolderPath → SHChangeNotify + WM_SETTINGCHANGE → 更新 settings.CurrentDesktopId。
+3. **治理流**:链接库页勾选 → 变更归属(加入 / 移出某个桌面清单、标记通用、移除)→ 写 JSON → 若当前桌面受影响则立即同步一次。
+
+---
+
+## 3. 目录结构与数据模型
+
+### 3.1 目录布局
+
+```text
+D:\SmartDesktop\                  ← 仓库根目录(用户选定)
+├─ links\                         ← 链接库:.lnk 唯一真源 + 指向 files 的文件夹快捷方式
+│   ├─ Chrome.lnk
+│   ├─ Steam.lnk
+│   ├─ 文件仓库.lnk                 ← 指向 ..\files 的目录快捷方式
+│   └─ ...
+├─ files\                         ← 文件仓库(特殊桌面) + 删除桌面的归档区
+│   ├─ 已迁移的普通文件...
+│   └─ 工作桌面\                    ← 删除「工作桌面」时生成的同名归档
+├─ 默认桌面\                       ← 一个普通【桌面】
+├─ 游戏桌面\
+├─ 素材桌面\
+└─ .smartsd\                      ← 程序数据目录(隐藏)
+    ├─ desktops.json
+    ├─ links.json
+    └─ settings.json
+```
+
+**目录约定**
+
+- 每个【桌面】= 根目录下的一个**一级子文件夹**;`links`、`files`、`.smartsd` 三个名字被保留,不得用作桌面名。
+- 桌面文件夹名由显示名派生(去除非法字符 `\ / : * ? " < > |`,空名回退为 `新建桌面n`),与显示名解耦,允许重命名显示名而不动磁盘结构。
+- 桌面目录内允许存在两类内容:**受管的 .lnk**(由程序同步,与清单一致)与**用户自由放入的普通文件**(程序不主动删除,除非用户显式删除桌面)。
+
+### 3.2 links.json
+
+```json
+{
+  "schemaVersion": 1,
+  "updatedAt": "2026-12-18T08:00:00Z",
+  "items": [
+    {
+      "id": "a3f1c9d2e5b64a7c8d9e0f1a2b3c4d5e",
+      "displayName": "Google Chrome",
+      "fileName": "Google Chrome.lnk",
+      "targetPath": "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+      "normalizedTarget": "c:\\program files\\google\\chrome\\application\\chrome.exe",
+      "arguments": "",
+      "workingDirectory": "",
+      "description": "",
+      "isFolder": false,
+      "iconPath": null,
+      "removed": false,
+      "isBroken": false,
+      "addedAt": "2026-12-18T07:50:00Z",
+      "lastSeenAt": "2026-12-18T08:00:00Z",
+      "sourcePaths": [
+        "C:\\Users\\Public\\Desktop\\Google Chrome.lnk",
+        "D:\\SmartDesktop\\默认桌面\\Google Chrome.lnk"
+      ]
+    }
+  ]
+}
+```
+
+**字段语义**
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 稳定标识。由 `normalizedTarget` 计算得到(小写规范化路径 → MD5 → 32 位十六进制)。同一目标在不同机器 / 时间入库时 id 保持一致 |
+| `normalizedTarget` | 去重键。小写化、去除尾部反斜杠、解析相对路径与环境变量、去掉 UNC 尾部空格 |
+| `fileName` | 在 links 目录内的实际文件名。不同目标同名时追加父目录名,如 `chrome (Google).lnk` |
+| `removed` | 用户在链接库中手动移除的标记。为 true 时,"更新链接库"不再把该目标的副本回填进 links(见 7.2.4) |
+| `isBroken` | 上次可达性核验的目标不可达。**仅标记,不自动删除** |
+| `sourcePaths` | 本次扫描发现该目标的全部位置,用于 UI 展示"来自哪里"与冲突提示 |
+
+### 3.3 desktops.json
+
+```json
+{
+  "schemaVersion": 1,
+  "currentDesktopId": "d-0001",
+  "desktops": [
+    {
+      "id": "d-0001",
+      "displayName": "默认桌面",
+      "folderName": "默认桌面",
+      "path": "D:\\SmartDesktop\\默认桌面",
+      "kind": "Normal",
+      "shortcutIds": ["a3f1c9d2e5b64a7c8d9e0f1a2b3c4d5e"],
+      "createdAt": "2026-12-18T08:05:00Z"
+    },
+    {
+      "id": "d-0002",
+      "displayName": "文件仓库",
+      "folderName": "files",
+      "path": "D:\\SmartDesktop\\files",
+      "kind": "Files",
+      "shortcutIds": [],
+      "createdAt": "2026-12-18T08:05:00Z"
+    }
+  ]
+}
+```
+
+- `kind`:`Normal` 普通桌面 | `Files` 文件仓库(不可删除,可重命名显示名)。
+- `shortcutIds`:该桌面包含的链接库条目 id 集合。
+- `currentDesktopId`:与 settings.json 的 `currentDesktopId` 冗余保存一份,便于崩溃后恢复;以 settings 为准。
+
+### 3.4 settings.json
+
+```json
+{
+  "schemaVersion": 1,
+  "rootPath": "D:\\SmartDesktop",
+  "currentDesktopId": "d-0001",
+  "originalDesktopPath": "C:\\Users\\Administrator\\Desktop",
+  "autoStartEnabled": true,
+  "fallbackToOriginalDesktop": true,
+  "floatingBall": {
+    "position": "BottomRight",
+    "offsetX": 24,
+    "offsetY": 24,
+    "autoHideOnIdle": false,
+    "idleHideSeconds": 30
+  },
+  "legacyCleanupPrompted": false,
+  "oneDriveConflictWarned": false
+}
+```
+
+- `originalDesktopPath`:**首次初始化时、任何切换发生之前**捕获的用户原始桌面路径。这是"恢复系统默认桌面"的唯一可靠依据——切换之后再读 `Environment.GetFolderPath(SpecialFolder.DesktopDirectory)` 只会拿到新路径。
+- `fallbackToOriginalDesktop`:健康检查发现仓库盘不可用时是否自动回退(默认开)。
+
+### 3.5 存储约定
+
+- 编码:UTF-8 **无 BOM**,换行 LF(仓库内统一,写文件时显式指定)。
+- 写入方式:**临时文件 + 原子替换**。先写 `*.tmp`,再用 `File.Replace` 覆盖目标;替换失败则保留 `.bak`。
+- 写入串行化:所有对 `.smartsd` 的写操作必须经 `IJsonStore` 内部锁(进程内 `SemaphoreSlim` + 文件级 `FileShare.None` 打开),避免向导与主窗口并发写坏文件。
+- 写入时机:每次变更后立即落盘,不依赖退出时保存(悬浮球常驻,进程可能长期不退出)。
+- 版本迁移:`schemaVersion` 不匹配时,读取端走 `ISchemaMigrator` 链升级;当前仅有版本 1,预留迁移接口即可。
+
+---
+
+## 4. 初始化向导
+
+向导共 5 步,每步可回退,任何一步失败都可中断且不破坏已有系统状态。
+
+### 4.1 流程图
+
+```text
+[1 选择根目录] → [2 挪走桌面文件] → [3 收集快捷方式] → [4 收拾公共桌面] → [5 建立默认桌面]
+      │                  │                  │                   │                  │
+   建目录结构        勾选后移动到 files   复制副本进 links    逐项决定归属     设为当前桌面
+                    (可跳过)           (去重/取最新)     (移出需提权)     写自启快捷方式
+```
+
+### 4.2 步骤 1:选择根目录
+
+- 目录选择器默认定位到 D 盘 / E 盘(检测可写的大容量非系统盘并置顶推荐项)。
+- 校验:目录可写、不在 C 盘根、不与已知仓库根冲突。
+- 通过后创建 `links`、`files`、`.smartsd` 及初始 JSON 文件。
+- **同时**在此刻捕获 `originalDesktopPath` = 当前 `Environment.GetFolderPath(SpecialFolder.DesktopDirectory)`。
+
+### 4.3 步骤 2:挪走桌面文件
+
+- 扫描源:`%USERPROFILE%\Desktop` 与 `C:\Users\Public\Desktop` 下的**非 .lnk 项**(普通文件、文件夹);.url 视为"网络快捷方式"单列一组,是否一并迁移由用户勾选。
+- UI:表格展示 `名称 / 类型 / 大小 / 修改时间 / 所在桌面`,默认**全选**,逐项可取消;顶部显示合计大小与"这些文件将不再出现在桌面上"的解释文案。
+- 执行:移动到 `<root>\files`(保留文件名;**同名冲突时加序号后缀** `报告.txt` → `报告 (2).txt`)。
+- **失败策略**:单文件失败(占用、无权限、跨卷异常)不中断整批,记入结果报告,由用户决定重试或跳过。
+- 用户可整体跳过此步。
+
+### 4.4 步骤 3:收集快捷方式
+
+- 扫描源:`%USERPROFILE%\Desktop`、`C:\Users\Public\Desktop`,以及已有的所有【桌面】目录。
+- 对每个 .lnk:解析目标 → 规范化 → 与 links.json 比对。
+  - 库中无此目标 → 新增条目,复制 .lnk 进 links。
+  - 库中已有 → 比较 .lnk 的 **最后写入时间**;更新的覆盖 links 中的副本并更新 `sourcePaths` 与元数据;旧的丢弃。
+  - 库中已有且 `removed=true` → **不回填**(尊重用户移除决定),仅在报告中提示"有 N 个此前移除的链接重新出现,已忽略,可在链接库中手动恢复"。
+- 结束时给出统计:新增 N / 更新 M / 忽略 K。
+
+### 4.5 步骤 4:收拾公共桌面
+
+- 上一步已把公共桌面的 .lnk 复制进 links(备份),因此此步之后的任何删除都可恢复。
+- UI:逐项列出公共桌面快捷方式,每项给两个选择:
+  - **"留在公共桌面,所有桌面都能看到"** → 标记为通用项,公共桌面文件不动(零权限)。
+  - **"收进链接库,我自己分配到具体桌面"** → 从公共桌面**移除**该 .lnk(需管理员权限,见 7.5),并把该条目加入至少一个【桌面】的清单。
+- 提权体验:首次发生移除时弹出一次 UAC;批量移除合并为一次提权(同一子进程批量执行)。
+- 用户可整体跳过 → 公共桌面保持原样,所有公共项按"通用"处理。
+
+### 4.6 步骤 5:建立默认桌面
+
+- 创建 `<root>\默认桌面`;若根目录已存在名为"默认桌面"的文件夹则沿用。
+- 建立"文件仓库"桌面条目(指向 `<root>\files`),并在 links 中创建指向 files 的目录快捷方式。
+- 把"默认桌面"设为当前桌面并执行一次切换(此时它可能就是原始桌面路径,仍走标准切换流程以保证状态一致)。
+- 创建开机自启快捷方式(默认开启),提示用户可在设置中关闭。
+- 写入 `settings.json`,标记初始化完成(根目录存在 `.smartsd` 即视为已初始化)。
+
+### 4.7 初始化失败与回滚
+
+- 每步开始前做**状态快照**(记录已移动的文件原路径、已复制的 .lnk)。
+- 中途失败 → 提供"回退到上一步"按钮;涉及文件移动的步骤回退时把文件移回原处(原路径若已被占用则提示)。
+- 向导完成后不自动卸载任何东西,所有回退动作都在用户明确点击时发生。
+
+---
+
+## 5. 日常运行
+
+### 5.1 开机自启
+
+- 实现:在 `%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup` 下创建名为 `SmartDesktop.lnk` 的快捷方式,指向当前可执行文件。
+- 自启参数:`--tray`(仅启动悬浮球,不弹主窗口)。
+- 关闭方式:设置页开关 → 删除该 .lnk。
+- 安装器(Inno Setup)提供"开机自启"安装选项,默认为勾选;程序内设置与安装器选项互为镜像,运行时以程序设置为准。
+
+### 5.2 悬浮球
+
+- 形态:直径约 48px 的圆形窗口,无边框、无任务栏项、置顶、不抢焦点。
+- 交互:鼠标悬停 → 向下展开列表(当前【桌面】高亮,列表项显示显示名 + 快捷方式数量);列表底部为固定项 **【管理桌面】**。
+- 点击某个【桌面】→ 执行切换流程(5.3)。
+- 位置:默认右下角,偏移 24px;设置页可调整,多显示器时记录所在显示器的相对偏移(百分比),换分辨率后不跑偏。
+- 拖动:按住拖动可自由摆放,松手后吸附到最近屏幕边缘。
+
+### 5.3 桌面切换流程
+
+```text
+用户选择目标桌面
+   │
+   ├─ 1. 校验:目标目录存在且可写           ── 失败 → 提示并中止(不改动系统)
+   │
+   ├─ 2. 同步 .lnk:按 desktops.json 的 shortcutIds 集合
+   │      · 清单内条目 → 复制 links 中的副本到目标目录(覆盖同名)
+   │      · 目录内存在但不在清单 → 删除该 .lnk(仅删除 .lnk,普通文件不动)
+   │
+   ├─ 3. SHSetKnownFolderPath(FOLDERID_Desktop, 0, NULL, targetPath)
+   │      · 失败 → 写注册表兜底(见 7.1.4);仍失败 → 报错并保持旧路径
+   │
+   ├─ 4. 刷新 Shell(见 5.4)
+   │
+   ├─ 5. 更新 settings.currentDesktopId + desktops.json.currentDesktopId
+   │
+   └─ 6. 失败回滚:若 3 或 4 抛异常,尝试把桌面路径改回切换前的值
+```
+
+**关键约束**:步骤 2 只管理 `.lnk` 与 `.url`,用户放进桌面目录的普通文件永远不被自动删除。
+
+### 5.4 Shell 刷新机制
+
+刷新是本程序最容易被"看起来没生效"坑到的地方,采用**两级刷新**:
+
+1. **主手段**:
+   - `SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL)` —— 通知 Shell 关联发生变化,强制桌面重新枚举。
+   - 向 `HWND_BROADCAST` 广播 `WM_SETTINGCHANGE`,`lParam = "ShellState"` —— 这是桌面路径变化后 Shell 重新读取已知文件夹的关键通知。
+   - 若目标目录内有增删,再对每个变更项调用 `SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, path, NULL)`。
+   - 广播使用 `SendMessageTimeout` + `SMTO_ABORTIFHUNG`(2 秒超时),避免 Shell 卡死时本程序被拖死。
+2. **兜底**:用户实测 F5 可刷新。若主手段未生效,提供"强制刷新"动作,尝试向 Shell 的桌面列表窗口发送刷新命令;此为尽力而为,不作为主路径。
+
+> **明确不做**:不重启 explorer.exe。重启会丢失任务栏状态、未保存窗口、造成用户可感知的黑屏闪烁,与"规避潜在风险"的产品目标冲突。
+
+### 5.5 健康检查与回退
+
+启动时(自启场景尤其重要)执行:
+
+1. 读取 settings;若未初始化 → 直接启动主程序并引导初始化。
+2. 检查仓库根目录所在**卷**是否可用:取根路径的盘符,`new DriveInfo(driveRoot).IsReady`(需 try/catch,USB / 未挂载卷会抛异常)。
+3. 不可用 → 若 `fallbackToOriginalDesktop=true` 且 `originalDesktopPath` 存在 → 调用 `SHSetKnownFolderPath` 恢复原路径 → 弹出桌面通知:"仓库磁盘不可用,已恢复系统默认桌面" → 悬浮球图标置为警示态,主程序提供"重新选择根目录"。
+4. 可用 → 校验当前桌面目录存在;不存在则回退到 `originalDesktopPath` 或默认桌面。
+5. 每次检查结果写入日志(见 7.7)。
+
+### 5.6 删除桌面的备份与归档流程
+
+删除一个【桌面】(文件仓库除外)时:
+
+1. **备份**:遍历该桌面目录内所有 .lnk,确保 links 中存在对应副本;缺失则补入(记录来源路径)。
+2. **询问**:弹窗"是否保留这个桌面里的文件?"
+   - **保留**:在 `<root>\files` 下新建与桌面**同名**的文件夹(已存在则追加时间戳后缀,如 `工作桌面 (20261218-160500)`),把该桌面目录下所有**非快捷方式**文件移动进去;然后删除桌面文件夹与 desktops.json 条目。
+   - **不保留**:完成 .lnk 备份后,直接删除整个桌面文件夹与 JSON 条目。
+3. 删除的链接清单项:从该桌面清单移除即可,**链接库条目保留**(其他桌面可能仍在用)。
+4. 删除的是当前桌面 → 切换到默认桌面(若默认桌面被删则切换到第一个剩余桌面)。
+5. 全程不触碰 `files` 内的内容,除非用户显式进入文件仓库操作。
+
+### 5.7 更新链接库 + 可达性核验
+
+链接库页提供 **【更新链接库】** 主按钮,行为固定为:
+
+1. **全量扫描**下列来源,只收集快捷方式:
+   - 所有【桌面】目录(含 files 仓库内被同步过的 .lnk);
+   - 旧私人桌面 `%USERPROFILE%\Desktop`;
+   - 公共桌面 `C:\Users\Public\Desktop`。
+2. **同步进 links**:按 4.4 的规则去重、取时间最新版本、复制副本。
+3. **可达性核验**:遍历 links 下**全部** .lnk,解析其目标并判断是否可达。**只做存在性判断,绝不启动目标程序**。
+4. **输出报告**:新增 N / 更新 M / 已移除 K / 失效 J,并列出失效项(名称 + 目标路径 + 判定原因),提供"移除失效项"批量操作。
+
+**可达性判定规则**(7.3 详述):绝对路径 → `File.Exists` / `Directory.Exists`;相对路径 → 相对 .lnk 所在目录与工作目录依次尝试;含环境变量 → 先展开;`shell:` 前缀 → 映射已知文件夹 ID 后取路径;UNC 网络路径 → **不做判定**,标记为"未检测(网络路径)";空目标 → 标记"无目标"。
+
+---
+
+## 6. 主程序界面规格
+
+### 6.1 窗口结构
+
+主程序使用左侧导航 + 右侧内容区,三个页签:**桌面**、**快捷方式库**、**设置**。
+
+### 6.2 桌面页
+
+- 顶部:当前桌面指示条("现在你在:游戏桌面 · 共 12 个图标")+ **【换到这套桌面】** 主按钮。
+- 列表:每个【桌面】一行,显示显示名、路径、快捷方式数、是否为文件仓库;操作列:**切换** / **编辑链接** / **重命名** / **删除**。
+- **新建桌面**:弹出输入框,默认名 `新建桌面n`(n 取当前最小可用整数)。创建时**默认勾选当前桌面的链接清单**作为初始清单,创建后立即弹出链接勾选面板供用户调整。
+- **编辑链接(桌面级)**:复选列表列出链接库全部条目,并把"所有桌面都能看到"的公共项单列一个分区;勾选即写入该桌面的 `shortcutIds`。
+- 拖拽:支持把链接库条目拖到某个桌面行上,快速加入该桌面。
+
+### 6.3 快捷方式库页
+
+- 工具栏:**【更新链接库】**(主按钮)、**【新建快捷方式】**、**【移除所选】**、搜索框、筛选(全部 / 失效 / 已移除 / 通用)。
+- 列表列:图标、名称、指向位置、来源、状态(正常 / **已失效** / 已移除)、是否通用。
+- 行操作:**加入某个桌面**(弹出桌面选择)、**设为通用**(即放回公共桌面,需提权)、**移除**(标记 removed=true)、**重命名**(只改显示名与 links 内文件名,不改目标)、**定位**(打开目标所在文件夹)。
+- 详情面板:目标路径、参数、工作目录、说明、原始来源列表、上次核验时间。
+- 底部状态栏:上次更新时间、条目总数、失效数、链接库目录路径(可点击打开)。
+
+### 6.4 设置页
+
+| 分组 | 项 |
+| --- | --- |
+| 通用 | 开机自启(开关)、启动时自动切换到上次桌面(开关) |
+| 桌面仓库 | 仓库根目录(显示 + **更换**)、恢复系统默认桌面(**危险操作**,二次确认)、清理旧桌面文件夹残留快捷方式(显示数量 + 按钮) |
+| 悬浮球 | 位置、偏移、自动隐藏、空闲隐藏秒数、开机后延迟出现秒数 |
+| 外观 | 主题(跟随系统 / 浅色 / 深色)、界面语言(简体中文) |
+| 高级 | 日志目录(打开)、检查更新(占位)、关于 |
+
+### 6.5 文案规范
+
+面向普通用户,不用工程术语。已确定的表达方式:
+
+| 避免 | 使用 |
+| --- | --- |
+| 迁移普通文件至 files 目录 | **把桌面上的大文件挪到 D 盘** |
+| 链接库 / 快捷方式唯一副本库 | **快捷方式仓库**(首次出现时加一句说明) |
+| 目标不可达 / 失效快捷方式 | **这个图标用不了了** |
+| FOLDERID_Desktop 路径切换 | **换一套桌面** |
+| 公共桌面项 | **所有人都能看到的桌面图标** |
+| 核验可达性 | **检查图标还有效吗** |
+
+按钮文案用动词短语:**【换到这套桌面】**、**【把文件挪走】**、**【收进仓库】**、**【检查图标】**。
+
+---
+
+## 7. 关键设计详解
+
+### 7.1 桌面切换的 Windows 机制
+
+#### 7.1.1 已知文件夹模型
+
+Windows 用 *Known Folder ID* 描述系统目录位置。桌面有两个相关 ID:
+
+| ID | 路径 | 权限 |
+| --- | --- | --- |
+| `FOLDERID_Desktop` | 当前用户的桌面文件夹,可重定向 | 用户权限即可 |
+| `FOLDERID_PublicDesktop` | C:\Users\Public\Desktop | **管理员**才能改动 |
+
+Explorer 在渲染桌面时**同时合并**用户桌面与公共桌面两处内容。因此:
+
+- 切换 `FOLDERID_Desktop` 不会让公共桌面的图标消失,公共项在每个【桌面】里都会出现 —— 这是 v1 的既定语义(通用项)。
+- 想让某个【桌面】"完全干净",必须把公共项移出公共桌面(ADR-03)。
+
+#### 7.1.2 调用契约
+
+```csharp
+// 签名草案:实现时以 Microsoft Learn 文档核对签名与错误码
+HRESULT SHSetKnownFolderPath(REFKNOWNFOLDERID rfid, DWORD dwFlags, HANDLE hToken, PCWSTR pszPath);
+HRESULT SHGetKnownFolderPath(REFKNOWNFOLDERID rfid, DWORD dwFlags, HANDLE hToken, PWSTR* ppszPath);
+void    SHChangeNotify(int wEventId, uint uFlags, IntPtr dwItem1, IntPtr dwItem2);
+```
+
+- 传入路径**必须真实存在且可访问**,否则调用失败。
+- 调用成功后系统会写入 `HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Desktop`,**重启后依然生效** —— 这正是"仓库盘没插上就登录"会导致桌面空白的原因,由 5.5 的健康检查兜底。
+
+#### 7.1.3 切换前的持久化副作用
+
+- 路径写入注册表后是持久的。若用户之后直接用资源管理器访问旧桌面路径 `shell:Desktop`,看到的会是新目录 —— 符合预期。
+- OneDrive 的"桌面备份"功能(KFM)会尝试接管桌面路径,与本程序冲突。初始化时检测 OneDrive 桌面备份状态,若已启用则提示用户,允许其保留但不做自动接管。
+
+#### 7.1.4 注册表兜底
+
+`SHSetKnownFolderPath` 在个别系统上可能返回失败(例如策略限制)。兜底顺序:
+
+1. 重试一次(部分失败是瞬时的)。
+2. 写注册表 `User Shell Folders\Desktop`(REG_EXPAND_SZ)+ `Shell Folders\Desktop`(REG_SZ)。
+3. 广播 `WM_SETTINGCHANGE`("ShellState")。
+4. 全部失败 → 明确报错,保持原桌面路径不变,**不写入 settings.currentDesktopId**。
+
+### 7.2 快捷方式库模型与同步算法
+
+#### 7.2.1 为什么是"唯一副本 + 清单"
+
+若每个桌面各存一份 .lnk,同一目标会在多处产生副本,用户删掉一处后其它地方仍在,状态必然漂移。唯一副本模型把"事实"集中在 links,桌面目录里的 .lnk 退化为**由清单派生的投影**,可随时重建。
+
+#### 7.2.2 同步算法(桌面 ← 清单)
+
+```text
+for each .lnk in 目标桌面目录:
+    if 文件名匹配清单中某条目的 fileName:
+        比较内容哈希;不同则用 links 副本覆盖
+    else:
+        删除该 .lnk(仅快捷方式,普通文件不动)
+
+for each 条目 in 清单:
+    if links/条目.fileName 不存在:
+        从 links 复制到目标桌面目录
+```
+
+同步是**幂等**的:重复执行结果一致。
+
+#### 7.2.3 同步算法(links ← 扫描源)
+
+见 4.4。补充规则:
+
+- **不同目标同名**时并存,后者文件名追加父目录名:`chrome.lnk` → `chrome (Google).lnk`。
+- **同目标多来源**时合并 `sourcePaths`,只保留最新副本。
+
+#### 7.2.4 移除标记(removed)的语义
+
+用户在链接库点"移除"时,程序**不删除** links 下的 .lnk 文件(避免误删导致其他桌面丢图标),而是:
+
+1. 把条目 `removed=true`;
+2. 从所有桌面的 `shortcutIds` 中移除该 id;
+3. 从目标桌面目录中删除对应 .lnk。
+
+后续"更新链接库"跳过 removed 条目,若扫描到同名目标则在报告中提示"有 N 个你移除过的图标又出现了,已忽略,想用可手动恢复"。
+
+#### 7.2.5 元数据与投影分离
+
+`links.json` 存元数据,`.lnk` 存真实快捷方式。二者可能失步(用户手动改了 links 里的文件、文件被外部删除)。因此**每次进入链接库页**先做一次轻量对账:比对 links 目录实际文件与 JSON 条目,缺失的条目标记 `isBroken=true` 并在 UI 提示,而不是默默消失。
+
+### 7.3 快捷方式目标解析与可达性判定
+
+#### 7.3.1 解析
+
+使用 `IShellLinkW` 或 `WScript.Shell.CreateShortcut` 读取 .lnk 的目标路径、参数、工作目录、图标、描述。二选一,实现时统一封装在 `IShortcutParser` 后面。
+
+**路径规范化(去重键)**算法:
+
+```text
+1. 取 TargetPath;为空 → 视为"无目标",该 .lnk 单独以文件名参与去重
+2. 展开环境变量 %VAR%
+3. 若为相对路径:
+     a. 先相对 WorkingDirectory 解析
+     b. 再相对 .lnk 所在目录解析
+     c. 都不成立则保持相对原样,标记为"相对路径"
+4. 展开 shell: 前缀 → 通过 SHGetKnownFolderPath 取对应已知文件夹的绝对路径
+5. 规范分隔符、去掉尾部反斜杠、"C:" 与 "C:\" 视为同一形式
+6. 转小写作为 normalizedTarget(Windows 路径大小写不敏感)
+7. UNC 路径去掉尾部空格(Windows 会吞掉 UNC 尾部空格)
+```
+
+#### 7.3.2 可达性判定
+
+```text
+if Target 为空                     → 状态 = 无目标
+if 目标在网络路径(UNC)             → 状态 = 未检测(网络路径),不计入失效
+if IsFolder:
+    Directory.Exists(target)      → 正常 ; 否则 → 已失效
+else:
+    File.Exists(target)           → 正常 ; 否则 → 已失效
+```
+
+**绝不执行目标程序** —— 可达性只做存在性判断。
+
+#### 7.3.3 失效项处理
+
+失效项**只标记不自动删除**。UI 提供"移除失效项"批量操作(逻辑删除,遵循 7.2.4 的 removed 语义)。这样避免误删用户只是暂时没插盘的移动硬盘上的图标。
+
+### 7.4 files 的双重身份
+
+`files` 同时是:
+
+1. **文件仓库桌面**:注册为 `kind = "Files"` 的【桌面】,可直接切换过去;此时桌面上显示的是迁入的普通文件。
+2. **删除桌面的归档区**:删除【桌面】时,其中的普通文件移入 `files\<桌面名>` 子目录。
+
+两条用途不冲突(归档的是子目录)。但要注意:当 files 作为当前桌面时,切换流程会按其 `shortcutIds` 同步 .lnk 进 `files` 根目录,可能与归档子目录里的文件混淆 —— 因此 **files 桌面的快捷方式同步只允许写入 files 根目录**,归档一律进子目录,两者不冲突。
+
+同时在 links 中放置一个指向 `..\files` 的目录快捷方式(显示名"文件仓库"),使其在链接库列表中可见可点。
+
+### 7.5 公共桌面治理与 UAC 提权
+
+- 公共桌面目录 `C:\Users\Public\Desktop` 对普通用户**只读**,删除 / 移动其中文件需要管理员权限。
+- 提权实现:同一 exe 以 `--elevated-apply <payloadPath>` 重新启动并使用 `runas` 动词。
+  - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`
+  - 子进程执行后写入 `payloadPath + ".result"`,父进程轮询读取并提示每项成功 / 失败。
+  - 子进程必须做**参数校验**:只允许操作 payload 中明确列出的路径,且必须位于公共桌面目录内,防止被利用为任意文件提权工具。
+- 失败处理:某项失败(如文件被占用)→ 保留该项在公共桌面,报告给用户,不阻断其余项。
+
+### 7.6 普通文件迁移
+
+- 迁移范围:`%USERPROFILE%\Desktop` 与 `C:\Users\Public\Desktop` 下的非 .lnk 项;公共桌面的移动同样需要提权(见 7.5 的批量 payload)。
+- 跨卷移动使用 `File.Move`(同卷)或 `Microsoft.VisualBasic.FileIO.FileSystem.MoveFile`(跨卷);跨卷大文件失败时**保留原文件**,报告错误,绝不"搬一半丢一半"。
+- 同名冲突:加 ` (2)`、` (3)` 序号后缀。
+- 迁移完成后,旧桌面目录**保留**(不删除),因为它是"旧桌面文件夹残留快捷方式"提示的数据源;清理由用户在设置页显式触发。
+
+### 7.7 并发、一致性与日志
+
+- 进程内:所有 JSON 写入经 `IJsonStore` 的锁;UI 操作走 Dispatcher,后台扫描走 `Task.Run` + `IProgress<T>` + 取消令牌。
+- 跨进程:提权子进程与主进程之间只通过 payload / result 文件通信,不做共享内存。
+- 日志:`%LOCALAPPDATA%\SmartDesktop\logs\yyyy-MM-dd.log`,记录切换、迁移、提权结果、失败堆栈。日志不含用户文件内容,只记路径。
+- 崩溃恢复:JSON 采用原子替换,最坏情况是丢失最后一次写入(可接受);切换桌面路径这类系统级操作**先写日志再执行**,便于事后排查。
+
+### 7.8 异常与边界情况表
+
+| 场景 | 预期行为 |
+| --- | --- |
+| 仓库盘未就绪 / 被拔出 | 启动健康检查回退原桌面;运行中拔出 → 下次切换前校验失败,提示并保留当前桌面 |
+| 目标目录被手动删除 | 校验失败,提示"这个桌面文件夹不见了",提供重建 |
+| SHSetKnownFolderPath 失败 | 注册表兜底 → 仍失败则报错不改状态 |
+| 公共桌面文件被占用导致无法移除 | 保留该项,报告中标注,不影响其他项 |
+| 目标路径超过 MAX_PATH | 统一使用 `\\?\` 长路径前缀处理 |
+| 高 DPI / 多显示器缩放不一致 | WPF 启用 PerMonitorV2,悬浮球按百分比记录位置 |
+| 用户手工改了注册表桌面路径 | 启动时检测到与 settings 不一致 → 以 settings 为准重新切换,并在日志记录 |
+| 公共桌面里出现非 .lnk 文件 | 步骤 2 中列为"普通文件"参与迁移决策 |
+| links 里出现 JSON 中没有的 .lnk | 链接库页对账时提示,可一键"登记到链接库"或"移到回收站" |
+| 快捷方式指向 UNC 网络路径 | 不做可达性判定,标"未检测" |
+| OneDrive 接管桌面 | 初始化时检测并提示冲突,提供"让 OneDrive 放弃桌面备份"的操作指引 |
+
+---
+
+## 8. 技术栈定调
+
+### 8.1 选型结论
+
+**C# / .NET 10 / WPF / Inno Setup 6.x**
+
+| 维度 | 评估 |
+| --- | --- |
+| Shell 互操作 | P/Invoke + COM(shell32 / ole32 / shlwapi)全部有官方 .NET 绑定路径,Windows 专属 API 覆盖完整 |
+| UI | WPF 支持无边框置顶窗口、透明度、PerMonitorV2 高 DPI;样式统一(XAML 资源字典)成本低 |
+| 部署 | 单文件发布 + Inno Setup 打包成安装包,可做静默安装 |
+| 体积 | 自包含发布约 60–80 MB;自托管框架发布约 5 MB(需机器预装 .NET 10 Runtime) |
+| 长尾维护 | 生态最成熟,后续若要做托盘、文件预览、扩展支持成本最低 |
+| 替代方案排除 | WinUI 3 包更大、沙箱化影响注册表与 Shell 调用;Tauri / Rust 的 UI 成本高;Electron 内存与体积不划算 |
+
+### 8.2 版本与依赖
+
+| 项目 | 版本 |
+| --- | --- |
+| 目标框架 | App:`net10.0-windows` + `UseWPF=true`;Core:`net10.0-windows`(不引用 WPF) |
+| C# 语言版本 | 14,`Nullable enable` |
+| 运行时 | .NET 10 LTS |
+| 安装器 | Inno Setup 6.x |
+| 第三方依赖 | **仅**允许 `Microsoft.VisualBasic.Core`(回收站 API)。其余能力用 BCL 实现,不引入第三方 NuGet |
+| 测试 | xUnit(仅测试项目引入) |
+
+> 明确约束:**不引入第三方 Shell / 快捷方式库**。所有 Shell 互操作自行实现,以便精确控制刷新与回退行为(第三方库往往把重启 explorer 作为刷新手段,与本项目原则冲突)。
+
+### 8.3 解决方案结构
+
+```text
+SmartDesktop.sln
+├─ src/
+│  ├─ SmartDesktop.Core/            net10.0-windows,类库
+│  │  ├─ Contracts/                  接口契约(唯一对外门面)
+│  │  ├─ Models/                     数据模型
+│  │  ├─ Storage/                    JSON 存储、原子写、Schema 迁移
+│  │  ├─ Shell/                      KnownFolder / ChangeNotify / Startup / Elevation / RecycleBin
+│  │  ├─ Shortcuts/                  解析、规范化、版本判定、可达性核验
+│  │  ├─ Sync/                       扫描、去重、同步、报告
+│  │  ├─ Migration/                  文件迁移、桌面删除归档、备份
+│  │  └─ Diagnostics/                日志
+│  ├─ SmartDesktop.App/             net10.0-windows, WPF
+│  │  ├─ Views/                      FloatingBall, MainWindow, Wizard
+│  │  ├─ ViewModels/                 MVVM,手写 INotifyPropertyChanged,不引入 MVVM 框架
+│  │  ├─ Controls/                   可复用控件
+│  │  └─ Resources/                  样式、主题、文案资源
+│  └─ SmartDesktop.Bootstrapper/    可选:提权子进程独立入口(v1 可与 App 共用 exe,用参数区分)
+├─ tests/
+│  └─ SmartDesktop.Core.Tests/      xUnit,覆盖 Storage / Shortcuts / Sync
+├─ installer/
+│  └─ SmartDesktop.iss              Inno Setup 脚本
+└─ docs/
+   ├─ DESIGN.md                     本文档
+   └─ adr/                          后续 ADR 记录
+```
+
+### 8.4 核心接口契约(实现必须遵守)
+
+```csharp
+namespace SmartDesktop.Core.Contracts;
+
+public interface IKnownFolderService
+{
+    string GetDesktopPath();
+    string GetPublicDesktopPath();
+    bool TrySetDesktopPath(string path, out string? error);
+}
+
+public interface IShellRefreshService
+{
+    void NotifyPathChanged(string path);
+    void NotifyAssociationsChanged();
+    bool ForceRefresh();
+}
+
+public interface IShortcutParser
+{
+    ShortcutInfo Parse(string lnkPath);
+    string? NormalizeTarget(ShortcutInfo info, string lnkPath);
+    Reachability Check(ShortcutInfo info, string lnkPath);
+}
+
+public interface IShortcutScanner
+{
+    IReadOnlyList<ShortcutHit> Scan(IEnumerable<string> roots, CancellationToken ct);
+}
+
+public interface ILibraryService
+{
+    IReadOnlyList<LibraryItem> GetItems(bool includeRemoved = false);
+    LibraryItem Upsert(LibraryItem item, string lnkSourcePath);
+    void SetRemoved(string id, bool removed);
+    LinkUpdateReport UpdateLibrary(IEnumerable<string> scanRoots, CancellationToken ct);
+    ReachabilityAudit AuditReachability(CancellationToken ct);
+}
+
+public interface IDesktopService
+{
+    IReadOnlyList<DesktopDefinition> GetDesktops();
+    DesktopDefinition Create(string displayName, IEnumerable<string>? initialShortcutIds = null);
+    void Rename(string desktopId, string newDisplayName);
+    void Delete(string desktopId, bool keepFiles);
+    bool SwitchTo(string desktopId, out string? error);
+}
+
+public interface IFileMigrationService
+{
+    MigrationPlan Plan(IReadOnlyList<string> sourceRoots);
+    MigrationResult Execute(MigrationPlan plan, bool useRecycleBin);
+}
+
+public interface IStartupService
+{
+    bool IsEnabled();
+    void Enable();
+    void Disable();
+}
+
+public interface IHealthService
+{
+    HealthReport Check();
+    bool TryRestoreOriginalDesktop(out string? error);
+}
+
+public interface IElevationService
+{
+    Task<ElevationResult> RunElevatedAsync(string payloadPath, CancellationToken ct);
+}
+
+public interface ISettingsStore
+{
+    AppSettings Current { get; }
+    void Save(AppSettings settings);
+}
+```
+
+**契约规则**:App 层**只能**依赖 Contracts 中的接口,不得直接引用 Core 内部实现类,不得在 XAML-Code-Behind 中调用 P/Invoke。Core 不得引用任何 WPF 命名空间。
+
+### 8.5 Shell 互操作层约定
+
+- 所有 P/Invoke 集中在 `SmartDesktop.Core/Shell/Native/`,每个 class 顶部注明对应的 MSDN 文档链接与最小支持版本。
+- 使用源生成互操作(`LibraryImport`)而非 DllImport,便于 AOT 与裁剪分析。
+- COM 互操作(IShellLinkW)使用 `ComImport` 显式声明,不使用动态 late-binding,以获得可预测的内存行为。
+- 错误处理:所有 HRESULT 必须检查,错误信息转成面向用户的中文文案,技术细节只写日志。
+- 常量集中定义(`ShellConstants`),禁止魔法数字。
+
+### 8.6 WPF 实现约束
+
+- MVVM,ViewModel 不出现 UI 逻辑;View 不写业务判断。
+- 弹窗一律用 MVVM 对话框服务抽象,便于自动化测试与后续换壳。
+- 悬浮球窗口:`WindowStyle=None`、`AllowsTransparency=True`、`ShowInTaskbar=False`、`Topmost=True`,并追加扩展窗口样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(避免抢焦点与在 Alt-Tab 中出现)。
+- 高 DPI:app.manifest 声明 `dpiAwareness=PerMonitorV2`;不混用 WinForms 缩放体系,避免两套 DPI 模型打架。
+- 长耗时操作(扫描、迁移、核验)在后台线程执行,UI 用进度条 + 日志流展示,保证悬浮球与主窗口不卡顿。
+
+### 8.7 打包与分发
+
+- Inno Setup 脚本要求:
+  - 安装目录默认 `%LOCALAPPDATA%\Programs\SmartDesktop`(程序本体免管理员权限安装),但**公共桌面治理动作**在运行时按需提权。
+  - 安装选项:**开机自启**(默认勾选)、**创建桌面快捷方式**(默认勾选)。
+  - 卸载时:删除自启快捷方式、删除程序文件;**不自动**删除仓库数据(避免误删用户文件),但在卸载界面明确提示数据位置,并提供"同时删除数据目录"的复选框(需用户主动勾选)。
+- 单文件发布命令:
+
+```text
+dotnet publish src/SmartDesktop.App -c Release -r win-x64 --self-contained true ^
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
+  -p:EnableCompressionInSingleFile=true -p:DebugType=None
+```
+
+### 8.8 编码规范
+
+- 4 空格缩进,文件级命名空间(file-scoped),UTF-8 无 BOM,LF 换行。
+- 命名:接口以 `I` 前缀;实现类以具体语义结尾(如 `KnownFolderService`);异步方法以 `Async` 结尾;布尔属性用 `Is / Has / Can` 前缀。
+- 所有公共类型必须有 XML 文档注释;内部实现注释解释**为什么**而非复述代码。
+- 禁止裸 P/Invoke 出现在 App 层;禁止在 ViewModel 里做 IO。
+- 提交粒度:一个轨道一次提交,提交信息带轨道编号前缀(如 `[C] 扫描器去重逻辑`)。
+
+### 8.9 本机环境现状与前置条件
+
+| 项 | 现状 | 需要 |
+| --- | --- | --- |
+| .NET SDK | **未安装**(仅有 .NET 6.0.36 运行时) | 安装 .NET 10 SDK |
+| Inno Setup | 未在 PATH | 安装 Inno Setup 6.x |
+| Git | 2.52.0 已安装 | 直接建仓 |
+| 磁盘 | D 盘 296 GB 可用、E 盘 426 GB 可用 | 足够 |
+
+参考安装命令(需用户确认后执行):
+
+```text
+winget install Microsoft.DotNet.SDK.10
+winget install JRSoftware.InnoSetup
+```
+
+---
+
+## 9. 多 Agent 协作指南
+
+### 9.1 轨道划分与文件所有权
+
+并行开发按下表切分。**同一目录同一时间只允许一个轨道写入**,避免合并冲突。
+
+| 轨道 | 负责文件 | 交付物 | 验收 |
+| --- | --- | --- | --- |
+| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩 | 单测覆盖读写与异常路径 |
+| **B Shell 互操作** | `Core/Shell/**` | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
+| **D 迁移归档** | `Core/Migration/**` | 普通文件迁移计划与执行、删除桌面备份与归档 | 在临时目录构造场景验证,含同名冲突与占用失败 |
+| **E UI** | `App/**` | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
+| **F 打包安装** | `installer/**`、`build/**` | Inno Setup 脚本、单文件发布脚本、卸载还原逻辑 | 干净虚拟机安装 / 卸载,验证自启项与桌面路径还原 |
+
+### 9.2 接口先行原则
+
+1. A 轨道先产出 Contracts 接口文件并**冻结**(提交后如需改动,必须通知所有轨道)。
+2. 其余轨道按接口并行实现;需要 Mock 时在各自测试项目里写假实现,Core 不把 Mock 框架引入主工程。
+3. 接口变更走"提出 → 通知 → 冻结新版本"三步,不接受"实现者自行改接口"。
+
+### 9.3 集成顺序
+
+```text
+A(模型与存储) ──→ B(Shell) ──→ C(扫描) ──→ D(迁移) ──→ E(UI) ──→ F(打包)
+     │              │            │            │
+     └──────────────┴────────────┴────────────┘
+              E 可在 A+C 接口就绪后并行起步(Mock 掉 B/D)
+```
+
+E 轨道不必等 B / D 完成:用假实现先做界面与交互,最后联调。
+
+### 9.4 提交与验收约定
+
+- 每个轨道独立分支:`feature/A-model`、`feature/B-shell` …,合入 `main` 前须自测通过并附验收说明。
+- 每个轨道提交前必须本地跑通:`dotnet build` 无错误、`dotnet test` 全绿(测试项目覆盖到的部分)。
+- UI 轨道额外要求:在 100% / 125% / 150% 缩放下检查悬浮球与主窗口布局无截断。
+
+---
+
+## 10. 测试要点
+
+| 类别 | 用例 |
+| --- | --- |
+| 单元 | 目标规范化(相对 / 绝对 / 环境变量 / shell: / UNC / 大小写 / 尾空格);去重取最新;removed 不回填;可达性判定四类;JSON 原子写与损坏恢复 |
+| 集成 | 切换桌面 → 桌面目录 .lnk 与清单一致 → 系统桌面路径已变 → 刷新生效;删除桌面 → links 有备份 → files 有归档 → desktops.json 正确更新 |
+| 异常 | 仓库盘拔出、目标目录被删、公共文件被占用、提权被取消、注册表兜底路径 |
+| 回归 | 初始化向导五步可回退;重复执行初始化不产生重复条目;升级旧版本 schema 后数据可读 |
+
+---
+
+## 11. 里程碑
+
+| 里程碑 | 内容 | 估算 |
+| --- | --- | --- |
+| M1 | A 轨道:模型 + 存储 + Contracts 冻结 | 2 人日 |
+| M2 | B 轨道:Shell 互操作 + 最小切换验证(控制台验证即可) | 3 人日 |
+| M3 | C 轨道:扫描、去重、核验 + 更新报告 | 3 人日 |
+| M4 | D 轨道:迁移与删除归档 | 2 人日 |
+| M5 | E 轨道:悬浮球 + 主程序 + 向导 | 6 人日 |
+| M6 | F 轨道:打包、自启、健康检查、卸载还原 | 2 人日 |
+| M7 | 联调、测试、文档收尾 | 2 人日 |
+
+合计约 20 人日,单人开发约 4–5 周。
+
+---
+
+## 12. 风险登记与待定项
+
+| 编号 | 风险 / 待定 | 影响 | 应对 |
+| --- | --- | --- | --- |
+| R-01 | 仓库盘在登录时不可用导致桌面空白 | 高 | 5.5 健康检查 + 回退;根目录选择页默认推荐固定内置盘 |
+| R-02 | Explorer 刷新行为在个别 Windows 版本上不生效 | 中 | 5.4 双级刷新 + 兜底"强制刷新";保留 F5 手动方案 |
+| R-03 | 公共桌面提权被用户拒绝 | 低 | 该项降级为"留在公共桌面(所有桌面通用)",流程不中断 |
+| R-04 | OneDrive / 公司策略接管桌面路径 | 中 | 7.8 表中的检测与提示;不做自动对抗 |
+| R-05 | 大量图标时同步耗时 | 中 | 同步只做差异比较(文件名 + 大小 + 时间),避免逐字节哈希全量 |
+| T-01 | 桌面显示名是否允许重名 | 待定 | 建议允许重名,但目录名必须唯一(冲突加序号) |
+| T-02 | 是否需要支持 .url 快捷方式 | 待定 | v1 按"普通项"处理并提示;若确认需要,单独开 ADR |
+| T-03 | 多显示器下悬浮球的跨屏行为 | 待定 | v1 限制在主显示器,设置项预留"跟随鼠标所在屏幕" |
+
+---
+
+## 附录 A:常用 Win32 常量速查
+
+```text
+SHCNE_UPDATEDIR    = 0x00001000
+SHCNE_UPDATEITEM   = 0x00002000
+SHCNE_CREATE       = 0x00000002
+SHCNE_ASSOCCHANGED = 0x08000000
+SHCNF_IDLIST       = 0x0000
+SHCNF_PATHW        = 0x0005
+WM_SETTINGCHANGE   = 0x001A
+HWND_BROADCAST     = 0xFFFF
+SMTO_ABORTIFHUNG   = 0x0002
+REG_EXPAND_SZ      = 2
+```
+
+## 附录 B:关键注册表路径
+
+```text
+HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders\Desktop
+HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\Shell Folders\Desktop
+```
+
+---
+
+**文档维护**:本文件随设计演进更新;任何与实现不一致的描述,必须在同一提交里修正本文档。每次重要设计变更在 `docs/adr/` 下新增一份 ADR,编号与 0.3 节台账对应。
