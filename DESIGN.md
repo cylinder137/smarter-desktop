@@ -54,6 +54,7 @@
 | ADR-14 | 本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` + 独立字段 `systemDefaultDesktopPath` | R-01:仓库盘掉线读不到 settings 则无法回退;"恢复系统默认桌面"不能退到用户既有重定向 | 已定 |
 | ADR-15 | 提权 payload 增加目标目录与目标白名单 | 7.6 公共桌面普通文件迁往 files 现有 payload 表达不了 | 已定 |
 | ADR-16 | 原生互操作层统一到 `Core/Native/**`,由 B 轨维护 | B/C 两轨各写了一份 IShellLinkW 声明,vtable 与 HRESULT 语义已漂移,违反 8.5 集中约定 | 已定 |
+| ADR-17 | E 轨暴露的 8 处契约缺口全部受理,契约面 v1 → v2 | v1 的 11 个接口覆盖不到界面所需的写入能力;v1 签名不变,只增接口与成员 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -813,6 +814,8 @@ public interface ISettingsStore
 
 **组合根(ADR-11)**:App 获取实现的唯一合法路径是 Core 提供的组合根(位于 `Core/Composition/**`,由 A 轨在 Wave 2 收口时产出)。App 允许引用 Contracts 接口与该组合根,**不得**直接 `new` 或引用其他实现类。
 
+**契约面 v2(ADR-17)**:v1 的 11 个接口签名**保持不变**(只增不改),由 ADR-17 增补 —— 新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 轨实现);`IDesktopService` 增加清单写入成员 `SetShortcutIds` / `AddShortcut`(D 轨实现);`LibraryItem` 增 `isCommon` 字段(A2 轨同步 3.2)。签名草案与逐条裁决见 `docs/adr/ADR-017-e-track-contract-gaps.md`,真实契约文件由 A2 轨按草案产出后冻结为 Contracts v2。
+
 ### 8.5 Shell 互操作层约定
 
 - 所有 P/Invoke 与 COM 声明集中在共享原生层 `SmartDesktop.Core/Native/`(ADR-16;B 轨维护,C/D/E 轨只读依赖),每个 class 顶部注明对应的 MSDN 文档链接与最小支持版本。**同一程序集内不得出现第二份同名 COM 接口声明**。
@@ -878,10 +881,10 @@ winget install JRSoftware.InnoSetup
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
 | **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
-| **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录(ADR-15)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露 11 个契约接口) | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
-| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
-| **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
-| **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
+| **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录(ADR-15)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露契约接口)、**契约面 v2 文件与 `IRepositoryInitializer`(ADR-17)** | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
+| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程;**`IWindowStyleService` 实现(ADR-17)** | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告;**`ILibraryItemEditor` 实现(ADR-17)** | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
+| **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** 与清单写入能力(ADR-17) | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
 | **F 打包安装** | `installer/**`、`build/**` | Inno Setup 脚本、单文件发布脚本、卸载还原逻辑 | 干净虚拟机安装 / 卸载,验证自启项与桌面路径还原 |
 
@@ -940,6 +943,7 @@ Core 侧**共用一个测试项目** `tests/SmartDesktop.Core.Tests`(不按轨�
 5. 共享工作区里其他轨的**未跟踪**文件(例如 B 轨的 `Core/Shell/`、`tests/.../Shell/`)是刻意保留供各轨编译联调的,提交时不得误收。
 6. **禁止**对 `main` 执行 `reset` / `checkout --` / `restore` / `stash` 等会移动 `main` 指针或丢弃工作区改动的操作;`main` 只由验收方推进。
 7. 建分支前先确认基线:`git log --oneline -n 1 main`;若发现自己的分支落后于 main,先 rebase 或 merge main 再提交。
+8. **禁止**用 `git restore --worktree <目录>` 或 `git checkout -- <目录>` 处理含他人在途文件的目录:这会**删除目录下的未跟踪文件**(验收方在 2026-12-18 就因此误删过 E 轨一份未提交的 ADR,已按原文还原)。只取消暂存请用 `git restore --staged -- <路径>`,不碰工作区。
 
 ---
 

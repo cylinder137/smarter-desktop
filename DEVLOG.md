@@ -62,6 +62,44 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] C 轨验收 + 受理 E 轨契约缺口 ADR(ADR-17)、ADR-16 原生互操作层收敛
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/DOC-wave3`(独立 worktree 提交)
+- **改动原因**:
+  1. **C 轨验收**(提交 `1b743f8`,已合入 main 为 `6ef7061`):主体符合设计与契约,141 项测试全绿;但发现两处需下一波修正 —— (a) B 轨与 C 轨各写了一份 `IShellLinkW`/`IPersistFile` 声明,vtable 与 HRESULT 语义已漂移,违反 8.5 集中约定;(b) 7.3.1 步骤 3 规定相对路径"先工作目录、再 .lnk 目录"两级回退,C 实现成了二选一。
+  2. **E 轨提交了契约缺口 ADR**(`ADR-016-e-track-missing-contracts.md`,G1~G8),其编号与验收方同日提交的 ADR-016 撞号,由验收方统一裁决为 **ADR-017** 并受理:契约面从 v1 冻结到 v2(v1 的 11 个接口签名保持不变,只增接口与成员)。
+  3. **一次事故**:验收方在共享目录执行 `git restore --worktree docs/adr`,把 E 轨那份**未跟踪**的 ADR 文件一并删除。已按几分钟前完整读取的原文逐字还原(仅叠加改号与裁决章节),并把该操作写入 9.6 禁令。
+- **改动内容**:
+  - 新增 ADR-016(原生互操作层统一到 `Core/Native/**`,B 轨维护;COM 方法一律返回 int HRESULT)
+  - 新增 ADR-017(受理 E 轨 G1~G8;新增 `IWindowStyleService` / `ILibraryItemEditor` / `IRepositoryInitializer`,扩充 `IDesktopService` 清单写入成员;确认 E 轨两处实现假设;明确组合根加载契约)
+  - 0.3 台账登记 ADR-16 / ADR-17
+  - 8.4 新增「契约面 v2」说明;8.5 互操作层位置改为 `Core/Native/**` 并补 COM HRESULT 约定
+  - 9.1 轨道表:B 轨增 `Core/Native/**` 与 `IWindowStyleService`;C 轨增 `ILibraryItemEditor`;D 轨增清单写入能力;A2 增契约面 v2 文件与 `IRepositoryInitializer`
+  - 7.3.1 步骤 3 补明相对路径两级回退的判定条件
+  - 9.6 新增第 8 条(禁止 `git restore --worktree` 处理含他人在途文件的目录)
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L56-L57 | 0.3 台账新增 ADR-16 / ADR-17 两行 |
+  | `DESIGN.md` | L815-L817 | 8.4 新增「契约面 v2(ADR-17)」段 |
+  | `DESIGN.md` | 8.5 节 | P/Invoke 集中位置改为 `Core/Native/**`;补 COM HRESULT 约定 |
+  | `DESIGN.md` | 7.3.1 步骤 3 | 补明相对路径两级回退判定条件 |
+  | `DESIGN.md` | 9.1 轨道表 | B / C / D / A2 四行交付物增列 |
+  | `DESIGN.md` | 9.6 | 新增第 8 条禁令 |
+  | `docs/adr/ADR-016-native-interop-layer.md` | 新增 | 原生互操作层收敛决策 |
+  | `docs/adr/ADR-017-e-track-contract-gaps.md` | 新增 | E 轨契约缺口(原文还原)+ 验收方裁决 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表逐处还原;两份 ADR 文件可删除。ADR-017 的 E 轨原稿若需取回,见本条"改动原因"第 3 点。
+- **验证**:
+  - C 轨 `1b743f8` 在纯净 worktree 复跑:`dotnet build` 0 错 0 警告,`dotnet test` **141 通过 / 0 失败 / 0 跳过**
+  - `git fsck --connectivity-only` 退出码 0,无锁文件残留、refs 完好;C 轨关于"回收站通知是误报"的结论属实
+  - 合入 main 后 main 上复跑仍为 141 全绿;DEVLOG 冲突标记为 0
+  - ADR-16 / ADR-17 在 0.3 台账、正文对应章节与 `docs/adr/` 三处编号一致,无重复
+
+---
+
+
 ### [DOC] C 轨验收后续:ADR-16 原生互操作层收敛、7.3.1 相对路径回退语义澄清
 
 - **提交**:与本条记录同一提交
