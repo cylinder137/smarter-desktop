@@ -158,7 +158,8 @@ public sealed class CoreServiceProvider
             [typeof(IHealthService)] = () => new HealthService(
                 Resolve<ISettingsStore>(),
                 Resolve<IKnownFolderService>(),
-                Resolve<IShellRefreshService>()),
+                Resolve<IShellRefreshService>(),
+                _localState),
             [typeof(IElevationService)] = () => new ElevationService(),
             [typeof(ISettingsStore)] = () => new SettingsStore(
                 _store,

@@ -1,6 +1,7 @@
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Shell;
+using SmartDesktop.Core.Storage;
 
 namespace SmartDesktop.Core.Tests.Shell;
 
@@ -195,6 +196,105 @@ public sealed class HealthServiceTests
         Assert.False(ok);
         Assert.Equal("模拟失败", error);
         Assert.Equal(0, refresh.AssociationsChangedCount);
+    }
+
+    [Fact]
+    public void 仓库盘掉线_靠本地指针判定已初始化并要求回退()
+    {
+        using var temp = new TempDirectory();
+
+        // UNC 路径在本机必然不可达，用它模拟「仓库所在卷已掉线」。
+        const string offlineRoot = @"\\sd-offline\share\repo";
+        string original = temp.Combine("original");
+        Directory.CreateDirectory(original);
+
+        var pointer = new LocalStateStore(temp.Combine("state.json"));
+        pointer.Write(new LocalStateSnapshot
+        {
+            RootPath = offlineRoot,
+            OriginalDesktopPath = original,
+            CurrentDesktopId = "d1"
+        });
+
+        // 仓库盘掉线时 SettingsStore 读不到 settings.json，返回默认设置（RootPath 为空）。
+        var settings = new FakeSettingsStore(new AppSettings());
+        var service = new HealthService(
+            settings,
+            new FakeKnownFolderService(original),
+            new FakeShellRefreshService(),
+            pointer);
+
+        HealthReport report = service.Check();
+
+        // R-01：不能因读不到 settings 就报「未初始化」——那会让 RequiresFallback 恒为 false。
+        Assert.True(report.IsInitialized);
+        Assert.Equal(offlineRoot, report.RootPath);
+        Assert.Equal("d1", report.CurrentDesktopId);
+        Assert.False(report.IsRootVolumeReady);
+        Assert.True(report.RequiresFallback);
+        Assert.DoesNotContain(report.Issues, i => i.Code == HealthIssueCode.NotInitialized);
+        Assert.Contains(report.Issues, i => i.Code == HealthIssueCode.RootVolumeUnavailable);
+        // 回退依据来自指针，原始桌面目录存在，不应报无法回退。
+        Assert.DoesNotContain(report.Issues, i => i.Code == HealthIssueCode.OriginalDesktopMissing);
+    }
+
+    [Fact]
+    public void 仓库盘掉线_回退依据来自本地指针()
+    {
+        using var temp = new TempDirectory();
+        string original = temp.Combine("original");
+        Directory.CreateDirectory(original);
+
+        var pointer = new LocalStateStore(temp.Combine("state.json"));
+        pointer.Write(new LocalStateSnapshot { OriginalDesktopPath = original });
+
+        var known = new FakeKnownFolderService(temp.Root);
+        var settings = new FakeSettingsStore(new AppSettings());
+        var service = new HealthService(settings, known, new FakeShellRefreshService(), pointer);
+
+        bool ok = service.TryRestoreOriginalDesktop(out string? error);
+
+        Assert.True(ok);
+        Assert.Null(error);
+        Assert.Equal(original, Assert.Single(known.SetCalls));
+    }
+
+    [Fact]
+    public void settings有值时优先于本地指针()
+    {
+        using var temp = new TempDirectory();
+        string root = CreateInitializedRoot(temp);
+        string settingsOriginal = temp.Combine("settings-original");
+        string pointerOriginal = temp.Combine("pointer-original");
+        Directory.CreateDirectory(settingsOriginal);
+        Directory.CreateDirectory(pointerOriginal);
+
+        var pointer = new LocalStateStore(temp.Combine("state.json"));
+        pointer.Write(new LocalStateSnapshot
+        {
+            RootPath = @"\\sd-offline\share\repo",
+            OriginalDesktopPath = pointerOriginal
+        });
+
+        var settings = new FakeSettingsStore(new AppSettings
+        {
+            RootPath = root,
+            OriginalDesktopPath = settingsOriginal
+        });
+
+        var service = new HealthService(
+            settings,
+            new FakeKnownFolderService(settingsOriginal),
+            new FakeShellRefreshService(),
+            pointer);
+
+        HealthReport report = service.Check();
+
+        // ADR-14：settings.json 是权威源，指针只是兜底副本。
+        Assert.Equal(root, report.RootPath);
+        Assert.Equal(settingsOriginal, report.OriginalDesktopPath);
+        Assert.True(report.IsInitialized);
+        Assert.True(report.IsRootVolumeReady);
     }
 
     private static string CreateInitializedRoot(TempDirectory temp)

@@ -62,6 +62,37 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] 健康检查接入本地状态指针:闭合 R-01 与 AC-03 回退链路
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:R-01 —— 仓库盘掉线时 `settings.json` 读不到,`HealthService` 只依赖 `ISettingsStore.Current`,回退依据全丢。更严重的是 `RepositoryLayout.IsInitialized(rootPath)` 在卷不可达时必然为 false,`Check()` 会报 `NotInitialized`;而 `HealthReport.RequiresFallback` 定义为 `IsInitialized && (...)`,于是恒为 false,AC-03 的「5 秒内自动恢复系统默认桌面」永远不会触发。ADR-14 已提供本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` 作为离线兜底,此前未接入健康检查。
+- **改动内容**:
+  1. `HealthService` 构造函数新增可选参数 `LocalStateStore? localState = null`(向后兼容,既有三参调用不受影响);组合根改为注入 `_localState`。
+  2. 读取链按 ADR-14 落地:`settings.json` 为权威源、本地指针为只读兜底 —— `rootPath` / `originalDesktopPath` / `currentDesktopId` 均取 `settings ?? 指针`,新增 `NullIfWhiteSpace` 归一辅助。
+  3. 修正初始化判定:`isInitialized = layoutReady || (settingsRoot is null && pointerRoot is not null)` —— 仓库盘掉线时布局检查必然失败,但指针仍记录着 rootPath,此时属「已初始化但仓库不可用」,不再误报 `NotInitialized`,`RequiresFallback` 得以置真。
+  4. `TryRestoreOriginalDesktop` 的回退目标同样按 `settings ?? 指针` 读取,仓库盘掉线时仍能拿到 `originalDesktopPath`。
+  5. `ReadPointer()` 吞掉指针读取异常(按空指针处理并写日志),健康检查不因指针损坏而抛异常。
+  6. 检查日志补 `rootSource=settings|pointer|none`,便于排查回退依据来源。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L36、L42-L59 | 新增 `_localState` 字段与可选构造参数 |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L64-L162 | `Check()` 接入指针兜底,修正 `isInitialized` 判定,日志补 `rootSource` |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L167-L199 | `TryRestoreOriginalDesktop` 回退目标按 `settings ?? 指针` |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L206-L226 | 新增 `ReadPointer()` 与 `NullIfWhiteSpace()` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L158-L162 | `IHealthService` 装配注入 `_localState` |
+  | `tests/SmartDesktop.Core.Tests/Shell/HealthServiceTests.cs` | L1-L5 | 补 `using SmartDesktop.Core.Storage` |
+  | `tests/SmartDesktop.Core.Tests/Shell/HealthServiceTests.cs` | L201-L299 | 新增 3 个用例 |
+- **回滚方式**:`git revert <本次提交>`;或移除构造函数的 `localState` 参数与 `_localState` 字段,`Check()` / `TryRestoreOriginalDesktop` 还原为只读 `_settings.Current`,组合根去掉注入。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **190 通过 / 0 失败**(基线 187 + 新增 3)。
+  - 新增用例:仓库盘掉线(UNC 不可达)靠指针判定已初始化并要求回退、掉线时回退依据来自指针、settings 有值时优先于指针。
+  - 既有 10 个用例未改动且全部仍通过 —— 不注入指针时行为与改动前完全一致。
+- **遗留(需 ADR 澄清,本次未擅自改语义)**:5.5 第 3 步写「恢复 `originalDesktopPath`」,但同一步的通知文案是「已恢复系统默认桌面」;而 3.4 + ADR-14 明确 `originalDesktopPath` 的语义是「回退到上次可用位置」、**不是**系统默认桌面,「恢复系统默认桌面」与卸载还原(AC-06)只用 `systemDefaultDesktopPath`。本次按 5.5 明文实现(用 `originalDesktopPath`)。两者在用户未重定向过桌面时等价;若用户装本程序前已重定向过桌面,则 AC-03 会恢复到其重定向目录而非系统默认。建议走 ADR-21 澄清回退目标字段。
+
+---
+
 ### [DOC] 落地 ADR-20:删除桌面时切换前置,修订 5.6 步骤顺序
 
 - **提交**:与本条记录同一提交
