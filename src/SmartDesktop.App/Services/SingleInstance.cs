@@ -96,6 +96,79 @@ public sealed class SingleInstance : IDisposable
         }
     }
 
+    /// <summary>当前是否已有常驻实例持有互斥体。</summary>
+    /// <returns>有存活实例时返回 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 供 <c>--exit</c> 使用：没有常驻实例时直接幂等成功，不必白等管道连接超时。
+    /// 互斥体句柄存在但无人持有（上一个进程异常退出留下的）时尝试零等待获取 —— 拿得到就说明没有存活实例。
+    /// </remarks>
+    public static bool IsRunning()
+    {
+        try
+        {
+            if (!Mutex.TryOpenExisting(MutexName, out Mutex? existing))
+            {
+                return false;
+            }
+
+            using (existing)
+            {
+                try
+                {
+                    bool owned = existing.WaitOne(TimeSpan.Zero, exitContext: false);
+                    if (owned)
+                    {
+                        existing.ReleaseMutex();
+                        return false;
+                    }
+
+                    return true;
+                }
+                catch (AbandonedMutexException)
+                {
+                    // 被遗弃的互斥体：WaitOne 已把所有权给了本线程，说明没有存活实例。
+                    existing.ReleaseMutex();
+                    return false;
+                }
+            }
+        }
+        catch (UnauthorizedAccessException)
+        {
+            // 别的会话 / 权限占着同名互斥体：保守当作"有实例在跑"，让调用方走转发流程。
+            return true;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>等待常驻实例释放互斥体（即进程已退出）。</summary>
+    /// <param name="timeout">最长等待时间。</param>
+    /// <returns>在超时前确认没有存活实例时返回 <see langword="true"/>。</returns>
+    /// <remarks>
+    /// 卸载前必须确认进程真的退了：安装器删文件时进程还占着句柄会留下半删除状态。
+    /// </remarks>
+    public static bool WaitForRelease(TimeSpan timeout)
+    {
+        DateTime deadline = DateTime.UtcNow + timeout;
+
+        while (true)
+        {
+            if (!IsRunning())
+            {
+                return true;
+            }
+
+            if (DateTime.UtcNow >= deadline)
+            {
+                return false;
+            }
+
+            Thread.Sleep(TimeSpan.FromMilliseconds(100));
+        }
+    }
+
     /// <inheritdoc/>
     public void Dispose()
     {
