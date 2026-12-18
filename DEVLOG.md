@@ -62,6 +62,121 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] UI:悬浮球 + 主程序三页签 + 5 步初始化向导(Mock 先行,端口补契约缺口)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui`(自 `6ef7061` 切出,按 9.6 在独立 worktree 提交,未触碰共享工作区与 `main`)
+- **改动原因**:Wave 2 的 E 轨任务(9.1 / 9.3),交付 2.2 悬浮球、6.2 桌面页、6.3 快捷方式库页、6.4 设置页五组、4.x 五步初始化向导,并落实 6.5 文案规范、8.6(MVVM 手写 / `PerMonitorV2` / `Task.Run` + `IProgress` + 取消令牌)、2.2 单实例 Mutex。开工后逐条对照界面要求,发现 8.4 冻结的 11 个契约覆盖不到 8 处必需能力,按铁律未改 Core、未在 App 层写 P/Invoke / IO,改为 `App/Ports` 端口 + 测试假实现 + **ADR-017** 提案。
+- **改动内容**:
+  1. **启动编排(2.2 / 8.6)**:`App.xaml` 去掉 `StartupUri`,改由 `App.xaml.cs` 编排:单实例 Mutex(`Local\SmartDesktop.SingleInstance`,第二实例经命名管道 `SmartDesktop.SingleInstance.Activation` 转发参数后退出)→ 依赖装配(`AppServicesLoader`)→ 主题 → 悬浮球 → 健康检查(`RequiresFallback` 时 `TryRestoreOriginalDesktop`)→ 未初始化走向导 → 非 `--tray` 显示主窗口;`ShutdownMode = OnExplicitShutdown`;`--elevated-apply` 目前只提示未接入后退出。
+  2. **依赖装配(8.4 / ADR-11)**:`Composition/**` 定义 `IAppServices`(11 契约 + 10 端口)与 `AppServicesLoader.Load(args)`:优先 `--services <程序集>`,否则反射 `SmartDesktop.Core.Composition.CoreServiceProvider, SmartDesktop.Core`,按**接口类型**匹配 public 属性 / 字段 / 无参方法装配,**不引用任何实现类**;缺项抛 `AppServicesUnavailableException`(面向用户文案)。加载器契约已写入 ADR-017,供 A2 波次组合根对齐。
+  3. **契约缺口端口(ADR-017)**:`Ports/**` 10 个端口接口 + 7 个模型,覆盖 G1 窗口样式、G2 桌面清单写入、G3 链接库条目治理、G4 仓库初始化、G5 设置缺字段、G6 公共桌面放回、G7 清理残留、G8 公共桌面普通文件迁移;真实现留空,契约补齐后可整体删除。
+  4. **MVVM 基础设施(8.6)**:手写 `ObservableObject` / `RelayCommand<T>` / `AsyncRelayCommand` / `ViewModelBase`,不引入 MVVM 框架;`RunLongOperationAsync` 统一 `Task.Run` + `IProgress<ProgressInfo>` + `CancellationTokenSource`;ViewModel 不做 IO,弹窗全部走 `IDialogService` 抽象。
+  5. **悬浮球(2.2 / 5.2)**:48px 圆形窗口(`WindowStyle=None` / `AllowsTransparency=true` / `ShowInTaskbar=false` / `Topmost=true`),HWND 经 `WindowInteropHelper` 交给 `IWindowStyleService` 追加 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(App 层无裸 P/Invoke);鼠标进入 `Popup` 展开桌面列表(当前桌面高亮 + 显示名 + 快捷方式数),底部固定【管理桌面】;`DragMove()` 拖动,松手 `BallPlacementCalculator.Snap` 吸附最近屏幕边缘,位置按**停靠角 + 停靠边基准百分比**记录(v1 限主显示器,T-03)。
+  6. **主程序三页签(6.2 / 6.3 / 6.4)**:左侧导航 + 健康提示条 + 底部状态条。桌面页(指示条 / 切换 / 新建并勾选清单 / 重命名 / 两次确认删除含 `keepFiles` / 拖拽链接到桌面行);链接库页(更新链接库 / 检查图标 / 新建 / 移除所选 / 移除失效项 / 搜索 / 四种筛选 / 详情面板,进入时先做 7.2.5 轻量对账);设置页五组(每次改动立即 `ISettingsStore.Save`,缺字段项只展示说明不做假开关,清理残留只统计不删文件)。
+  7. **5 步向导(4.x)**:选仓库根 / 挪走大文件 / 收集快捷方式 / 公共桌面 / 建默认桌面;每步可回退(回退前先 `RollbackAsync`,步骤 2 用反向计划撤销),中断不破坏系统状态;`IProgress` 进度 + 取消令牌。
+  8. **文案规范(6.5)**:`ViewModels/Copy.cs` 集中全部面向用户文案,用"换到这套桌面""把桌面上的大文件挪走""快捷方式仓库""这个图标用不了了""所有人都能看到的桌面图标"等用户语言,不用内部术语。
+  9. **测试(9.1 / 9.5)**:`tests/SmartDesktop.App.Tests/**`(E 轨独立项目)内含 11 契约 + 10 端口的内存假实现与 `FakeAppServicesProvider`,**假实现不进 Core**;`SMARTDESKTOP_FAKE_NOT_INITIALIZED` 环境变量可手工走通向导路径。
+  10. **修掉的真 bug**:`BallPlacementCalculator.FromTopLeft` 原以左/上边距为百分比基准,`ToTopLeft` 以停靠角所在边为基准,右侧 / 底部停靠往返不一致(单测 `Snap_NearRightEdge` / `Snap_NearBottomEdge` 暴露)→ 统一为"以停靠边为基准 + 球心判断靠哪一侧"。
+- **涉及文件**:
+
+  实现(新增,`src/SmartDesktop.App/`,66 个文件,共 7730 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `app.manifest` | 新增,共 35 行 | `dpiAwareness=PerMonitorV2` / `longPathAware` / `asInvoker`(8.6 / 8.7) |
+  | `Composition/IAppServices.cs` | 新增,共 83 行 | 11 契约 + 10 端口聚合 |
+  | `Composition/AppServices.cs` | 新增,共 167 行 | 聚合实现 + 端口包装 |
+  | `Composition/IAppServicesProvider.cs` | 新增,共 21 行 | 装配来源抽象 |
+  | `Composition/AppServicesLoader.cs` | 新增,共 283 行 | `--services` / 反射组合根装配 |
+  | `Ports/IWindowStyleService.cs` | 新增,共 27 行 | G1 窗口样式 |
+  | `Ports/IDesktopLinkEditor.cs` | 新增,共 27 行 | G2 桌面清单写入 |
+  | `Ports/ILibraryItemEditor.cs` | 新增,共 47 行 | G3 链接库条目治理 |
+  | `Ports/IRepositoryInitializer.cs` | 新增,共 23 行 | G4 仓库初始化 |
+  | `Ports/IFileSystemProbe.cs` | 新增,共 22 行 | 磁盘 / 目录探测 |
+  | `Ports/IShellLauncher.cs` | 新增,共 17 行 | 打开目标位置 |
+  | `Ports/IFolderPicker.cs` | 新增,共 16 行 | 选目录抽象 |
+  | `Ports/IDialogService.cs` | 新增,共 52 行 | 确认 / 输入 / 报告 / 选择桌面 / 选链接 |
+  | `Ports/IElevationPayloadWriter.cs` | 新增,共 29 行 | 提权 payload 落盘 |
+  | `Ports/IWindowHost.cs` | 新增,共 22 行 | 窗口创建抽象 |
+  | `Ports/Models/*.cs`(7 个) | 新增,共 124 行 | `RootCandidate` / `LibraryReconcileReport` / `ConfirmRequest` / `InputRequest` / `ChooseDesktopRequest` / `LinkPickerRequest` / `ReportRequest` |
+  | `ViewModels/ObservableObject.cs` | 新增,共 48 行 | 手写 `INotifyPropertyChanged` |
+  | `ViewModels/RelayCommand.cs` | 新增,共 78 行 | 同步命令 |
+  | `ViewModels/AsyncRelayCommand.cs` | 新增,共 71 行 | 异步命令(暴露 `ExecuteAsync` 供测试等待) |
+  | `ViewModels/ProgressInfo.cs` | 新增,共 8 行 | 进度模型 |
+  | `ViewModels/ViewModelBase.cs` | 新增,共 148 行 | 长耗时操作统一入口 |
+  | `ViewModels/Copy.cs` | 新增,共 54 行 | 6.5 文案常量 |
+  | `ViewModels/MainViewModel.cs` | 新增,共 194 行 | 三页签宿主 |
+  | `ViewModels/DesktopsPageViewModel.cs` | 新增,共 467 行 | 6.2 桌面页 |
+  | `ViewModels/DesktopRowViewModel.cs` | 新增,共 139 行 | 行内命令 |
+  | `ViewModels/LibraryPageViewModel.cs` | 新增,共 674 行 | 6.3 快捷方式库页 |
+  | `ViewModels/LibraryItemViewModel.cs` | 新增,共 83 行 | 库条目 |
+  | `ViewModels/SettingsPageViewModel.cs` | 新增,共 379 行 | 6.4 设置页五组 |
+  | `ViewModels/FloatingBallViewModel.cs` | 新增,共 165 行 | 悬浮球 + `BallDesktopItem` |
+  | `ViewModels/DialogViewModel.cs` | 新增,共 197 行 | 对话框 VM |
+  | `ViewModels/WizardViewModel.cs` | 新增,共 241 行 | 向导编排(5 步 / 回退 / 中断) |
+  | `ViewModels/Wizard/WizardStepViewModel.cs` | 新增,共 123 行 | 步骤基类 + `WizardContext` / `StepOutcome` |
+  | `ViewModels/Wizard/ChooseRootStepViewModel.cs` | 新增,共 156 行 | 步骤 1 |
+  | `ViewModels/Wizard/MoveFilesStepViewModel.cs` | 新增,共 316 行 | 步骤 2(含反向计划回退) |
+  | `ViewModels/Wizard/CollectShortcutsStepViewModel.cs` | 新增,共 104 行 | 步骤 3 |
+  | `ViewModels/Wizard/PublicDesktopStepViewModel.cs` | 新增,共 264 行 | 步骤 4 |
+  | `ViewModels/Wizard/CreateDefaultDesktopStepViewModel.cs` | 新增,共 187 行 | 步骤 5 |
+  | `Views/MainWindow.xaml` | 新增,共 515 行 | 导航 + 三页签 + 状态条 |
+  | `Views/MainWindow.xaml.cs` | 新增,共 113 行 | 拖拽手势(无 P/Invoke) |
+  | `Views/FloatingBallWindow.xaml` | 新增,共 125 行 | 悬浮球 + `Popup` + 右键菜单 |
+  | `Views/FloatingBallWindow.xaml.cs` | 新增,共 162 行 | `DragMove` + 吸附 + 提交位置 |
+  | `Views/WizardWindow.xaml` | 新增,共 206 行 | 5 步隐式 `DataTemplate` |
+  | `Views/WizardWindow.xaml.cs` | 新增,共 60 行 | 上一步 / 下一步 / 中断 |
+  | `Views/DialogWindow.xaml` | 新增,共 155 行 | 通用对话框窗口 |
+  | `Views/DialogWindow.xaml.cs` | 新增,共 36 行 | 对话框宿主 |
+  | `Services/BallPlacementCalculator.cs` | 新增,共 209 行 | 吸附 + 百分比往返(含 bug 修复) |
+  | `Services/SingleInstance.cs` | 新增,共 175 行 | Mutex + 命名管道转发 |
+  | `Services/DialogService.cs` | 新增,共 159 行 | `IDialogService` 实现 |
+  | `Services/WindowHost.cs` | 新增,共 90 行 | `Configure(Func<Window>, Func<Window>)` 破循环构造 |
+  | `Services/ThemeManager.cs` | 新增,共 90 行 | 主题切换(本次运行内) |
+  | `Services/FileSystemProbe.cs` | 新增,共 133 行 | 磁盘 / 目录探测 |
+  | `Services/ElevationPayloadWriter.cs` | 新增,共 83 行 | payload 落盘 |
+  | `Services/FolderPickerService.cs` | 新增,共 36 行 | `Microsoft.Win32.OpenFolderDialog` |
+  | `Services/ShellLauncherService.cs` | 新增,共 41 行 | 打开目标位置 |
+  | `Resources/Styles.xaml` | 新增,共 132 行 | 全局样式 |
+  | `Resources/Theme.Light.xaml` / `Theme.Dark.xaml` | 新增,各 20 行 | 主题色板 |
+  | `Controls/OperationStatusBar.xaml`(.cs) | 新增,共 38 / 20 行 | 长耗时操作状态条 |
+  | `Converters/InverseBooleanConverter.cs` | 新增,共 21 行 | 布尔取反 |
+
+  测试(新增,`tests/SmartDesktop.App.Tests/`,8 个文件,共 1816 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `SmartDesktop.App.Tests.csproj` | 新增,共 29 行 | `UseWPF=true` + xUnit 17.14.1 / 2.9.3 / 3.1.4 |
+  | `Fakes/FakeServices.cs` | 新增,共 770 行 | 11 契约 + 10 端口内存假实现 + `FakeBundle` / `FakeAppServicesProvider` |
+  | `BallPlacementTests.cs` | 新增,共 110 行 | 吸附 / 百分比往返 |
+  | `DesktopsPageViewModelTests.cs` | 新增,共 171 行 | 桌面页 |
+  | `LibraryPageViewModelTests.cs` | 新增,共 220 行 | 链接库页 |
+  | `SettingsPageViewModelTests.cs` | 新增,共 146 行 | 设置页 |
+  | `WizardViewModelTests.cs` | 新增,共 222 行 | 向导五步与回退 |
+  | `AppServicesLoaderTests.cs` | 新增,共 148 行 | 装配 + 对话框 VM |
+
+  修改 / 删除 / 文档:
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/App.xaml` | L1-L16 | 重写:去掉 `StartupUri`,合并 `Resources/Styles.xaml`(原 8 行空壳) |
+  | `src/SmartDesktop.App/App.xaml.cs` | L1-L183 | 重写:启动编排(原 15 行空壳) |
+  | `src/SmartDesktop.App/SmartDesktop.App.csproj` | L9-L10 | 新增 `<ApplicationManifest>app.manifest</ApplicationManifest>` |
+  | `src/SmartDesktop.App/MainWindow.xaml` | 删除 L1-L8 | A 轨空壳,由 `Views/MainWindow.xaml` 取代 |
+  | `src/SmartDesktop.App/MainWindow.xaml.cs` | 删除 L1-L15 | 同上 |
+  | `SmartDesktop.sln` | L16-L17、L64-L75、L84 | 加入 `SmartDesktop.App.Tests` 项目(共 15 行) |
+  | `docs/adr/ADR-017-e-track-missing-contracts.md` | 新增,共 74 行 | G1 ~ G8 契约缺口 + 端口方案 + 组合根加载器契约。起草时编号 ADR-014,先后与台账 ADR-14 / ADR-15 及 DOC 轨新登记的 ADR-16(原生互操作层)冲突,最终定为 ADR-017;**0.3 台账登记行待 DOC 轨补写**(E 轨不改 `DESIGN.md`) |
+
+- **回滚方式**:E 轨改动尚未提交,整体回滚 = 删除 `src/SmartDesktop.App/{Composition,Controls,Converters,Ports,Resources,Services,ViewModels,Views}/` 与 `app.manifest`、删除 `tests/SmartDesktop.App.Tests/`、删除 `docs/adr/ADR-017-e-track-missing-contracts.md`,并把上表「修改 / 删除」四行还原(`App.xaml` / `App.xaml.cs` 回到 8 / 15 行空壳、还原 `MainWindow.xaml(.cs)`、删掉 csproj L9-L10 与 sln L16-L17 / L64-L75 / L84);本条 DEVLOG 记录保留(只增不删)。提交后回滚用 `git revert <hash>`。
+- **验证**:
+  - 仓库根目录 `dotnet build` 当前失败:`src/SmartDesktop.Core/Shortcuts/ShortcutParser.cs(60,20) error CS0030`(`ShellLinkCoClass` → `IShellLinkW`),属 **C 轨在途改动**,E 轨不触碰;改用 `git archive HEAD` 隔离副本验证本轨。
+  - 隔离副本:`dotnet build` **0 错误 0 警告**;`dotnet test` **56 通过 / 0 失败**(App.Tests 全部用例)。
+  - 真机(125% 缩放,`AppliedDPI=120`)两次启动均正常起窗不崩溃:已初始化 → 主窗口 + 悬浮球;`SMARTDESKTOP_FAKE_NOT_INITIALIZED=1` → 向导;验证后已清理进程。
+  - **未验证**:100% 与 150% 缩放布局(本机仅 125%,需人工复核 9.4 的缩放验收);与 B / C / D 真实实现的联调(当前全部走测试假实现)。
+
+---
+
 ### [DOC] C 轨验收后续:ADR-16 原生互操作层收敛、7.3.1 相对路径回退语义澄清
 
 - **提交**:与本条记录同一提交

@@ -1,0 +1,20 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- 浅色主题（DESIGN.md 6.4 外观组）。只放颜色，画刷名全应用统一。 -->
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="#FFF7F8FA" />
+    <SolidColorBrush x:Key="PanelBackgroundBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="PanelAltBackgroundBrush" Color="#FFF1F3F6" />
+    <SolidColorBrush x:Key="BorderBrush" Color="#FFD9DEE5" />
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="#FF1B1F24" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="#FF5B6470" />
+    <SolidColorBrush x:Key="AccentBrush" Color="#FF2F6FED" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="DangerBrush" Color="#FFC62828" />
+    <SolidColorBrush x:Key="WarningBrush" Color="#FFE08A00" />
+    <SolidColorBrush x:Key="HoverBrush" Color="#FFE8EEF9" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="#FFD6E4FF" />
+    <SolidColorBrush x:Key="BallBrush" Color="#FF2F6FED" />
+    <SolidColorBrush x:Key="BallWarningBrush" Color="#FFE08A00" />
+
+</ResourceDictionary>
