@@ -90,8 +90,10 @@ public sealed class CoreServiceProviderTests
         Assert.NotNull(provider.Desktops);
         Assert.NotNull(provider.FileMigration);
 
+        // B 轨已交付：悬浮球窗口样式（ADR-18 §1）不再抛异常。
+        Assert.NotNull(provider.WindowStyle);
+
         // 仍未交付的能力按"缺项"处理，不静默降级。
-        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.WindowStyle; });
         Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.LibraryItemEditor; });
     }
 
@@ -149,8 +151,10 @@ public sealed class CoreServiceProviderTests
         Assert.True(slots.ContainsKey(typeof(IDesktopService)));
         Assert.True(slots.ContainsKey(typeof(IFileMigrationService)));
 
+        // B 轨已交付：悬浮球窗口样式应能取到（ADR-18 §1）。
+        Assert.True(slots.ContainsKey(typeof(IWindowStyleService)));
+
         // 未交付的能力按"缺项"处理，不静默降级。
-        Assert.False(slots.ContainsKey(typeof(IWindowStyleService)));
         Assert.False(slots.ContainsKey(typeof(ILibraryItemEditor)));
     }
 

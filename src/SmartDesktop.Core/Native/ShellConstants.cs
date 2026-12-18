@@ -173,4 +173,37 @@ internal static class ShellConstants
 
     /// <summary>日志文件名前缀（<c>yyyy-MM-dd.log</c>）。</summary>
     public const string LogFileExtension = ".log";
+
+    // ── 窗口扩展样式（DESIGN.md 2.2、ADR-18 §1）──────────────────────────
+
+    /// <summary>GWL_EXSTYLE：<c>GetWindowLongPtr</c> / <c>SetWindowLongPtr</c> 的窗口扩展样式索引。</summary>
+    public const int GwlExStyle = -20;
+
+    /// <summary>WS_EX_NOACTIVATE：窗口不抢焦点，点击不打断用户当前输入。</summary>
+    public const nint WsExNoActivate = 0x08000000;
+
+    /// <summary>WS_EX_TOOLWINDOW：工具窗口，不出现在 Alt-Tab 与任务栏。</summary>
+    public const nint WsExToolWindow = 0x00000080;
+
+    // ── SetWindowPos 标志（样式变更后让新样式立即生效）────────────────────
+
+    /// <summary>SWP_NOSIZE：保持当前大小。</summary>
+    public const uint SwpNoSize = 0x0001;
+
+    /// <summary>SWP_NOMOVE：保持当前位置。</summary>
+    public const uint SwpNoMove = 0x0002;
+
+    /// <summary>SWP_NOZORDER：保持当前 Z 序。</summary>
+    public const uint SwpNoZOrder = 0x0004;
+
+    /// <summary>SWP_NOACTIVATE：不激活窗口（与 WS_EX_NOACTIVATE 的语义一致）。</summary>
+    public const uint SwpNoActivate = 0x0010;
+
+    /// <summary>SWP_FRAMECHANGED：强制重算窗口边框，使新的扩展样式立即生效。</summary>
+    public const uint SwpFrameChanged = 0x0020;
+
+    // ── 窗口句柄校验相关错误码 ───────────────────────────────────────────
+
+    /// <summary>ERROR_INVALID_WINDOW_HANDLE：句柄不是有效窗口。</summary>
+    public const int ErrorInvalidWindowHandle = 1400;
 }
