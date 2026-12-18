@@ -62,6 +62,37 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 接入 WPF-UI 基础:主题体系切换 + 许可副本(ADR-21 落地第一步)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(自 `52ac29d` 切出,独立 worktree)
+- **改动原因**:按 ADR-21 引入 `WPF-UI` 4.3.0,并按所有者裁决把主题体系改为 WPF-UI 的 `ThemesDictionary` + `ApplicationThemeManager`,替换原先自建的 `Theme.Light.xaml` / `Theme.Dark.xaml` 与字典替换式 `ThemeManager`。本提交只做基础设施与主题,**不改窗口基类与控件**(悬浮球与三窗口的控件迁移另起一条),以便分步验证。
+- **改动内容**:
+  1. `SmartDesktop.App.csproj` 新增 `<PackageReference Include="WPF-UI" Version="4.3.0" />`(钉死版本:4.2.0 / 4.1.0 / 4.0.x / 3.x 多数被标 deprecated)。
+  2. `App.xaml` 合并顺序为 `Resources/Styles.xaml` → `Resources/ThemeBridge.xaml` → `ui:ThemesDictionary` → `ui:ControlsDictionary`;WPF-UI 字典放最后,使其隐式控件样式优先生效,自有带键样式与转换器仍可用。
+  3. 新增 `Resources/ThemeBridge.xaml`:把既有 14 个自定义画刷键名映射到 WPF-UI 主题 **Color** 资源,全部 `DynamicResource`,因此主题切换不需要改任何视图;强调色与悬浮球底色保留为应用固定值(WPF-UI 未提供可别名的强调色 Color 资源)。键名已用探针程序对 4.3.0 的 `ThemesDictionary`(443 个键)逐个核验。
+  4. 删除 `Resources/Theme.Light.xaml` / `Theme.Dark.xaml`;`Services/ThemeManager.cs` 改为调用 `ApplicationThemeManager.Apply(theme, WindowBackdropType.None, true)`,系统主题仍走注册表读取;主题枚举继续用 `SmartDesktop.Core.Models.AppTheme`(A2 已落地)。
+  5. 新增 `THIRD-PARTY-NOTICES.md` 与 `licenses/WPF-UI-LICENSE.md`、`licenses/WPF-UI-ThirdPartyNotices.txt`(直接取自 NuGet 包内文件),满足 MIT 署名要求。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/SmartDesktop.App.csproj` | L18 | 新增 `PackageReference` WPF-UI 4.3.0 |
+  | `src/SmartDesktop.App/App.xaml` | L1-L21 | 新增 `xmlns:ui` 与四个合并字典 |
+  | `src/SmartDesktop.App/Resources/ThemeBridge.xaml` | 新增,共 35 行 | 旧画刷键名 → WPF-UI 主题资源 |
+  | `src/SmartDesktop.App/Resources/Theme.Light.xaml` | 删除(共 20 行) | 由 WPF-UI 主题字典取代 |
+  | `src/SmartDesktop.App/Resources/Theme.Dark.xaml` | 删除(共 20 行) | 同上 |
+  | `src/SmartDesktop.App/Services/ThemeManager.cs` | L1-L58 | 重写:改用 `ApplicationThemeManager`(原 73 行) |
+  | `THIRD-PARTY-NOTICES.md` | 新增,共 14 行 | 第三方组件声明 |
+  | `licenses/WPF-UI-LICENSE.md` | 新增,共 21 行 | MIT 许可副本(取自 NuGet 包) |
+  | `licenses/WPF-UI-ThirdPartyNotices.txt` | 新增,共 124 行 | WPF-UI 传递依赖声明(取自 NuGet 包) |
+- **回滚方式**:`git revert <本次提交>`;或删除 `licenses/`、`THIRD-PARTY-NOTICES.md`、`Resources/ThemeBridge.xaml`,还原 `App.xaml`(去掉 `xmlns:ui` 与两个 WPF-UI 字典)、还原 `ThemeManager.cs` 与两个 `Theme.*.xaml`,并从 csproj 移除 L18 的 `PackageReference`。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **App 56 + Core 230 全绿**。
+  - 运行期冒烟(资源字典只在运行时暴露问题):以 `--services <SmartDesktop.App.Tests.dll>` 注入内存假实现启动,进程存活 12 秒未崩溃,主窗口标题 `SmartDesktop`,随后主动结束进程。
+  - **未验证**:浅色 / 深色实际配色观感与 100% / 150% 缩放布局(需人工看图);本提交未改窗口基类与控件,`FluentWindow` / `TitleBar` / `ui:*` 控件的迁移在下一条记录。
+
+---
+
 ### [E] 引入 WPF-UI:ADR-021 + DESIGN 8.2 第三方依赖改白名单
 
 - **提交**:与本条记录同一提交

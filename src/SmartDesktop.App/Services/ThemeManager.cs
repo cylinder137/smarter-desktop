@@ -1,51 +1,36 @@
 using System.IO;
-using System.Windows;
 using Microsoft.Win32;
 using SmartDesktop.Core.Models;
+using Wpf.Ui.Appearance;
+using Wpf.Ui.Controls;
 
 namespace SmartDesktop.App.Services;
 
 /// <summary>
-/// 主题切换：替换 <see cref="Application.Resources"/> 中的主题字典。
+/// 主题切换（DESIGN.md 6.4 外观组、8.2 / ADR-21）。
 /// </summary>
 /// <remarks>
-/// 只做资源字典替换，不含业务逻辑；系统主题通过注册表读取（BCL，不涉及 P/Invoke）。
+/// 主题体系由 WPF-UI 提供：<see cref="ApplicationThemeManager"/> 负责替换主题资源，
+/// 既有的自定义画刷键名通过 <c>Resources/ThemeBridge.xaml</c> 以 DynamicResource 跟随切换，
+/// 因此本类不再维护自己的浅色 / 深色字典。
 /// 主题枚举统一用 <see cref="SmartDesktop.Core.Models.AppTheme"/>（A2 已落地，App 层不再自定义）。
+/// 系统主题仍走注册表读取（BCL，不涉及 P/Invoke）。
 /// </remarks>
 public static class ThemeManager
 {
-    /// <summary>浅色主题字典的相对 URI。</summary>
-    public const string LightDictionary = "Resources/Theme.Light.xaml";
-
-    /// <summary>深色主题字典的相对 URI。</summary>
-    public const string DarkDictionary = "Resources/Theme.Dark.xaml";
-
     /// <summary>应用主题。</summary>
     /// <param name="theme">目标主题。</param>
     public static void Apply(AppTheme theme)
     {
-        Application? app = Application.Current;
-        if (app is null)
+        ApplicationTheme target = theme switch
         {
-            return;
-        }
+            AppTheme.Light => ApplicationTheme.Light,
+            AppTheme.Dark => ApplicationTheme.Dark,
+            _ => DetectSystemTheme() == AppTheme.Dark ? ApplicationTheme.Dark : ApplicationTheme.Light
+        };
 
-        AppTheme effective = theme == AppTheme.System ? DetectSystemTheme() : theme;
-        string uri = effective == AppTheme.Dark ? DarkDictionary : LightDictionary;
-
-        var dictionary = new ResourceDictionary { Source = new Uri(uri, UriKind.Relative) };
-
-        ResourceDictionary? existing = app.Resources.MergedDictionaries
-            .FirstOrDefault(d => d.Source?.OriginalString is LightDictionary or DarkDictionary);
-
-        if (existing is null)
-        {
-            app.Resources.MergedDictionaries.Add(dictionary);
-            return;
-        }
-
-        int index = app.Resources.MergedDictionaries.IndexOf(existing);
-        app.Resources.MergedDictionaries[index] = dictionary;
+        // 背景效果（Mica / Acrylic）由各窗口自行声明（WindowBackdropType），这里只切主题与强调色。
+        ApplicationThemeManager.Apply(target, WindowBackdropType.None, true);
     }
 
     /// <summary>读取系统当前主题。</summary>
