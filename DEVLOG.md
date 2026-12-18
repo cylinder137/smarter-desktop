@@ -62,6 +62,47 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] 真机验收补完:UAC 弹窗交互确认(9.1 全部签收,R-03 仍挂起)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:上一条(`dd4704a`)验收中「提权子进程删除公共桌面项」15/15 全 PASS,但**「UAC 是否真的弹出」未能确认**——本机策略 `ConsentPromptBehaviorAdmin=0` 使管理员提权不弹窗直接授予令牌,用户只看到「窗口一闪即关」。本轮由用户自行调整本机 UAC 策略后重跑同一探针,补齐该项证据。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。探针仍在 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),链路与上一条完全一致:`ElevationService.RunElevatedAsync` → `runas` → `--elevated-apply` → `CoreServiceProvider.RunElevatedApply` → `PublicDesktopPathGuard`。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:27,用户手动运行,**15/15 断言全 PASS**,与上一条逐项一致):
+  - 5 个操作的预期/实际与上一条完全相同:A 成功、LOCKED 失败(`文件被占用或无法移除`)、B 成功、MISSING 失败(`文件不存在`)、OUTSIDE 失败(`路径不在公共桌面目录内`);A/B 确实从公共桌面移除,LOCKED 与 OUTSIDE 确实保留。
+  - **UAC 弹窗本次真实出现**(用户肉眼确认),决定性证据是**父进程发起 `runas` 到子进程启动的间隔**:
+    | 运行 | `INTENT RunElevated` | `提权子进程启动` | 间隔 | 解读 |
+    | --- | --- | --- | --- | --- |
+    | 14:17(策略 `ConsentPromptBehaviorAdmin=0`) | `14:17:10.151` | `14:17:11.724` | **1.57 s** | 直接给令牌,无人机交互 |
+    | 14:27(本轮,策略 `=5`) | `14:27:05.121` | `14:27:10.474` | **5.35 s** | 空档即 UAC 对话框等待用户点「是」 |
+  - 7.7「先写日志再执行」再次得到实证:每个删除动作均为 `INTENT ElevatedRemovePublicDesktopItem` 紧接 `INFO 已从公共桌面移除` 或 `ERROR 文件被占用`;LOCKED 失败带完整堆栈(`IOException: being used by another process`,指向 `ElevatedApplyRunner.cs:line 284`);收尾 `提权子进程结束:exit=1 成功=2 失败=3`。
+  - 测试项由探针自行创建并清理,结束后公共桌面仅剩 `desktop.ini`,无 `SD-UAC-*` 残留。
+- **本机 UAC 策略变更(用户手动执行,非仓库改动)**:
+  | 键(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`) | 原值 | 现值 |
+  | --- | --- | --- |
+  | `ConsentPromptBehaviorAdmin` | `0` | `5` |
+  | `PromptOnSecureDesktop` | `0` | `0`(未变) |
+  | `EnableLUA` / `FilterAdministratorToken` | `1` / `1` | 未变 |
+  - 生效前提已核实:当前账户为内置 `Administrator`(RID 500),但 `FilterAdministratorToken=1` 表示管理员批准模式开启,故调整提示级别有效;会话为本地 `console`(非 RDP),弹窗可正常显示。
+  - **回滚方式**(管理员 PowerShell):`reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f`,`PromptOnSecureDesktop` 本轮未改动无需回滚。回滚后应用 `Get-ItemProperty` 复核为 `0` 即恢复原状。
+  - 注:实际落点是 `5` + `PromptOnSecureDesktop=0`(滑块「默认但不调暗桌面」),与建议的 `5` + `1` 略有差异;弹窗行为无差别,安全桌面仅影响是否调暗屏幕。
+- **9.1 B 轨验收现状**:
+  | 项 | 状态 | 依据 |
+  | --- | --- | --- |
+  | 切桌面后图标立即刷新 | ✅ 通过 | `e3e3d3c`,19:26 用户肉眼确认 |
+  | 提权子进程能删公共桌面项 | ✅ 通过 | `dd4704a` 15/15 + 本条 UAC 弹窗确认 |
+  | UAC 弹窗交互(正常路径) | ✅ **本轮通过** | 用户肉眼确认弹窗;5.35 s 间隔佐证 |
+  | R-03 取消路径(点「否」) | ⚠️ **仍挂起** | 需再跑一次探针并在第 2 次 UAC 点「否」,预期 `IsCancelled=true` |
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 「UAC 未弹窗」已确认是本机策略所致,**不是 `ElevationService` 缺陷**;`runas` + `UseShellExecute` 的调用方式与 7.5 一致。
+  2. 本机 UAC 现处于提示级别,后续任何软件提权都会弹窗,属正常现象;是否调回 `0` 由用户决定。
+  3. 探针的 `--setup` / `--cleanup` 辅助模式用 `runas` 自行提权造测试数据,**不属于产品代码**。
+
 ### [B] 真机验收:提权子进程删除公共桌面项(9.1 最后一项)
 
 - **提交**:与本条记录同一提交
