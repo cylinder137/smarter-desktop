@@ -870,7 +870,7 @@ winget install JRSoftware.InnoSetup
 
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
-| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`;Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
+| **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
 | **B Shell 互操作** | `Core/Shell/**` | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
@@ -899,6 +899,25 @@ E 轨道不必等 B / D 完成:用假实现先做界面与交互,最后联调。
 - 每个轨道独立分支:`feature/A-model`、`feature/B-shell` …,合入 `main` 前须自测通过并附验收说明。
 - 每个轨道提交前必须本地跑通:`dotnet build` 无错误、`dotnet test` 全绿(测试项目覆盖到的部分)。
 - UI 轨道额外要求:在 100% / 125% / 150% 缩放下检查悬浮球与主窗口布局无截断。
+
+### 9.5 测试代码归属(单一测试项目 + 按轨道子目录)
+
+Core 侧**共用一个测试项目** `tests/SmartDesktop.Core.Tests`(不按轨道拆 csproj),各轨通过**子目录**划分写入边界,避免同目录竞争:
+
+| 轨道 | 测试文件位置 | 命名空间 |
+| --- | --- | --- |
+| A | `tests/SmartDesktop.Core.Tests/Storage/`、`/Models/`;现有根级文件(`JsonStoreTests.cs` 等)与 `TempDirectory.cs` 归 A 轨 | `SmartDesktop.Core.Tests` |
+| B | `tests/SmartDesktop.Core.Tests/Shell/` | `SmartDesktop.Core.Tests.Shell` |
+| C | `tests/SmartDesktop.Core.Tests/Shortcuts/`、`/Sync/` | `SmartDesktop.Core.Tests.Shortcuts` / `.Sync` |
+| D | `tests/SmartDesktop.Core.Tests/Migration/`、`/Desktops/` | `SmartDesktop.Core.Tests.Migration` / `.Desktops` |
+| E | `tests/SmartDesktop.App.Tests/**`(**独立项目**,假实现也放这里) | `SmartDesktop.App.Tests` |
+
+约定:
+
+1. SDK 风格项目自动包含 `**/*.cs`,**新增测试文件不需要改 csproj**,因此不存在 csproj 写冲突。
+2. `TempDirectory.cs` 等公共 helper 归 A 轨维护,其他轨**只读不改**;子目录命名空间可直接访问外层命名空间中的公共类型,无需额外 using。
+3. 其他轨若需要新增公共 helper,先请 A 轨添加,或走 ADR;不得直接改 A 轨的 helper 文件。
+4. 各轨测试只引用自己拥有的实现,跨轨依赖用假实现(fake)替代,不引入 Mock 框架到主工程(9.2)。
 
 ---
 
