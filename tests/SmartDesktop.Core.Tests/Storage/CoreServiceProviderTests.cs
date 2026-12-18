@@ -78,10 +78,11 @@ public sealed class CoreServiceProviderTests
         Assert.NotNull(provider.Elevation);
         Assert.NotNull(provider.Settings);
         Assert.NotNull(provider.RepositoryInitialization);
+        Assert.NotNull(provider.LibraryItemEditor);
     }
 
     [Fact]
-    public void 未交付的契约抛面向用户的异常()
+    public void 全部契约均已交付可解析()
     {
         using var dir = new TempDirectory();
         var provider = CreateProvider(dir);
@@ -93,8 +94,8 @@ public sealed class CoreServiceProviderTests
         // B 轨已交付：悬浮球窗口样式（ADR-18 §1）不再抛异常。
         Assert.NotNull(provider.WindowStyle);
 
-        // 仍未交付的能力按"缺项"处理，不静默降级。
-        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.LibraryItemEditor; });
+        // C 轨已交付：链接库条目治理（ADR-18 §2）不再抛异常。
+        Assert.NotNull(provider.LibraryItemEditor);
     }
 
     [Fact]
@@ -154,8 +155,8 @@ public sealed class CoreServiceProviderTests
         // B 轨已交付：悬浮球窗口样式应能取到（ADR-18 §1）。
         Assert.True(slots.ContainsKey(typeof(IWindowStyleService)));
 
-        // 未交付的能力按"缺项"处理，不静默降级。
-        Assert.False(slots.ContainsKey(typeof(ILibraryItemEditor)));
+        // C 轨已交付：链接库条目治理也能取到。
+        Assert.True(slots.ContainsKey(typeof(ILibraryItemEditor)));
     }
 
     private static CoreServiceProvider CreateProvider(TempDirectory dir) =>

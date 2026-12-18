@@ -1,6 +1,5 @@
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Desktops;
-using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Migration;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Shell;
@@ -33,6 +32,9 @@ public sealed class CoreServiceProvider
     private readonly Dictionary<Type, Func<object>> _factories;
     private readonly Dictionary<Type, object> _instances = [];
     private readonly object _sync = new();
+    private readonly object _libraryLinksSync = new();
+    private LibraryLinksStore? _libraryLinks;
+    private string? _libraryLinksRoot;
 
     /// <summary>构造组合根。</summary>
     /// <remarks>
@@ -163,8 +165,7 @@ public sealed class CoreServiceProvider
             [typeof(IShortcutParser)] = () => new ShortcutParser(),
             [typeof(IShortcutScanner)] = () => new ShortcutScanner(Resolve<IShortcutParser>()),
             [typeof(ILibraryService)] = () => new LibraryService(
-                _store,
-                RequireRepositoryRoot(),
+                ResolveLibraryLinksStore(),
                 Resolve<IShortcutParser>(),
                 Resolve<IShortcutScanner>()),
             [typeof(IStartupService)] = () => new StartupService(),
@@ -192,7 +193,12 @@ public sealed class CoreServiceProvider
                 Resolve<IKnownFolderService>(),
                 Resolve<IElevationService>()),
             [typeof(IWindowStyleService)] = () => new WindowStyleService(),
-            [typeof(ILibraryItemEditor)] = () => throw NotYetDelivered("图标仓库治理", "C 轨"),
+            [typeof(ILibraryItemEditor)] = () => new LibraryItemEditor(
+                ResolveLibraryLinksStore(),
+                Resolve<IShortcutParser>(),
+                Resolve<IElevationService>(),
+                Resolve<IKnownFolderService>(),
+                Resolve<ILibraryService>()),
         };
     }
 
@@ -212,10 +218,20 @@ public sealed class CoreServiceProvider
         throw new AppServicesUnavailableException("还没找到仓库位置，请先完成一次初始化。");
     }
 
-    private static Exception NotYetDelivered(string displayName, string track)
+    private LibraryLinksStore ResolveLibraryLinksStore()
     {
-        AppLog.Warn(AppLogCategories.Unspecified, $"组合根缺少能力：{displayName}（待 {track} 交付）。");
-        return new AppServicesUnavailableException($"「{displayName}」这项能力还没装上。");
+        string root = RequireRepositoryRoot();
+
+        lock (_libraryLinksSync)
+        {
+            if (_libraryLinks is null || !string.Equals(_libraryLinksRoot, root, StringComparison.OrdinalIgnoreCase))
+            {
+                _libraryLinks = new LibraryLinksStore(_store, root);
+                _libraryLinksRoot = root;
+            }
+
+            return _libraryLinks;
+        }
     }
 
     private static string DisplayName(Type contractType) => contractType.Name switch

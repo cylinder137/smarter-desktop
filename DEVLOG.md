@@ -62,6 +62,30 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [C] 实现 ILibraryItemEditor(链接库条目治理)+ links.json 读写门面 + 组合根接线
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C-sync-editor`
+- **改动原因**:`ILibraryItemEditor` 是全仓库唯一未实现的冻结契约(ADR-18 §2),组合根仍是 `throw NotYetDelivered`,E 轨链接库页 / 桌面页 / 向导第 4 步共 9 处调用拿不到实现。按任务书交付五个成员:`Rename` / `GetCommonItemIds` / `TrySetCommon` / `TryCreateShortcut` / `Reconcile`。
+- **改动内容**:
+  1. 新增内部门面 `LibraryLinksStore`:把 links.json 的进程内锁 + `IJsonStore` 原子写收拢到一处,`LibraryService` 与 `LibraryItemEditor` 共用同一实例,解决两个实例并发「读-改-写」互相丢更新(任务书 §5)。
+  2. `LibraryService` 改为走门面:保留公开构造,新增 internal 构造接受门面;各公开方法的 `lock(_sync)` 改为门面 `Update` / `LoadDocument`;`EnsureUniqueFileName` 由 `private static` 改 `internal static` 供 Editor 重命名复用。
+  3. 新增 `LibraryItemEditor`(internal,实现 `ILibraryItemEditor`):`Rename` 只改显示名与 links 内文件名(不改 id/target),先 `File.Move` 成功再写 JSON、写失败回滚文件,占用/权限不足不动 JSON,冲突唯一化,条目不存在不抛;`GetCommonItemIds` 返回 `IsCommon` id 集合(含 removed,缺字段按 false);`TrySetCommon(true)` 公共桌面已有同名文件 → 零权限置标记,否则组 `restoreToPublicDesktop` payload(不写 targetDirectory)写到 `%TEMP%` 走提权,成功才写 `isCommon`、失败/取消不写 JSON,`false` 只改标记不动文件;`TryCreateShortcut` 用 `ShellLinkInterop` 生成临时 .lnk → 解析规范化算 id → 重复返回 false → `ILibraryService.Upsert` 落库(默认 `isCommon=false`);`Reconcile` 只标记不删除(missing 写 `isBroken` + orphan 只报告 + `CheckedCount`)。
+  4. 组合根接线:`ILibraryItemEditor` 工厂由 `throw` 改为真实装配,与 `ILibraryService` 共用 `ResolveLibraryLinksStore()`;删除已无调用的 `NotYetDelivered`。
+  5. 组合根测试更新:`ILibraryItemEditor` 由「未交付抛异常」改为「能取到」;新增 `LibraryItemEditorTests` 覆盖任务书 §7.4 必测清单,提权一律用假 `IElevationService`。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Sync/LibraryLinksStore.cs` | 新增,共 71 行 | links.json 读写门面 |
+  | `src/SmartDesktop.Core/Sync/LibraryItemEditor.cs` | 新增,共 476 行 | 契约实现 |
+  | `src/SmartDesktop.Core/Sync/LibraryService.cs` | L33-L41 | 新增 internal 构造;各方法改走门面 |
+  | `src/SmartDesktop.Core/Sync/LibraryService.cs` | L352 | `EnsureUniqueFileName` 改 `internal static` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L167-L171、L196-L203、L221-L236 | 接线 + 共享门面缓存 |
+  | `tests/SmartDesktop.Core.Tests/Sync/LibraryItemEditorTests.cs` | 新增,共 445 行 | 治理动作单测 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | L81、L85-L98、L159 | 由「未交付」改「已交付」 |
+- **回滚方式**:`git revert <hash>`。若需单独回滚:删除 `LibraryLinksStore.cs` / `LibraryItemEditor.cs` / `LibraryItemEditorTests.cs` 三个新增文件;`LibraryService.cs` 还原为改动前(恢复 `_store`/`_linksDirectory`/`_linksFilePath`/`_sync` 与私有 `LoadDocument`/`SaveDocument`,`EnsureUniqueFileName` 还原为 `private static`);`CoreServiceProvider.cs` L196 改回 `throw NotYetDelivered("图标仓库治理", "C 轨")`、L165-L169 还原为 `new LibraryService(_store, RequireRepositoryRoot(), ...)`;`CoreServiceProviderTests.cs` 还原两处断言为「未交付」。
+- **验证**:`dotnet build` 0 警告 0 错误;`dotnet test` 全绿,Core 测试 269 通过(基线 251 + 新增 18),无回退。
+
 ### [B] 真机验收收官:R-03 取消路径通过(9.1 与 R-03 全部签收)
 
 - **提交**:与本条记录同一提交
