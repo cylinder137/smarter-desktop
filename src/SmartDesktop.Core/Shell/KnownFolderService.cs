@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
@@ -66,7 +67,7 @@ public sealed class KnownFolderService : IKnownFolderService
         }
         catch (Exception ex)
         {
-            ShellLog.Error($"规范化桌面目标路径失败：{path}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"规范化桌面目标路径失败：{path}", ex);
             error = "目标路径不是合法的 Windows 路径，未修改桌面。";
             return false;
         }
@@ -79,29 +80,29 @@ public sealed class KnownFolderService : IKnownFolderService
         }
 
         // 7.7：系统级破坏性操作先写日志再执行。
-        ShellLog.Intent("SetDesktopPath", $"target={target}");
+        AppLog.Intent(AppLogCategories.Shell, "SetDesktopPath", $"target={target}");
 
         // 第 0 级：官方 API。
         if (TrySetViaShellApi(target))
         {
-            ShellLog.Info($"SetDesktopPath 成功（SHSetKnownFolderPath）：{target}");
+            AppLog.Info(AppLogCategories.Shell, $"SetDesktopPath 成功（SHSetKnownFolderPath）：{target}");
             return true;
         }
 
         // 第 1 级：重试一次（7.1.4：部分失败是瞬时的）。
-        ShellLog.Warn("SHSetKnownFolderPath 首次失败，重试一次。");
+        AppLog.Warn(AppLogCategories.Shell, "SHSetKnownFolderPath 首次失败，重试一次。");
         if (TrySetViaShellApi(target))
         {
-            ShellLog.Info($"SetDesktopPath 成功（SHSetKnownFolderPath 重试）：{target}");
+            AppLog.Info(AppLogCategories.Shell, $"SetDesktopPath 成功（SHSetKnownFolderPath 重试）：{target}");
             return true;
         }
 
         // 第 2 级：写注册表（7.1.4）。
-        ShellLog.Warn("SHSetKnownFolderPath 仍失败，改用注册表兜底（7.1.4 第 2 步）。");
+        AppLog.Warn(AppLogCategories.Shell, "SHSetKnownFolderPath 仍失败，改用注册表兜底（7.1.4 第 2 步）。");
         if (!TryWriteDesktopRegistry(target, out string? registryError))
         {
             // 第 4 级：全部失败 → 明确报错，保持原桌面路径不变。
-            ShellLog.Error($"注册表兜底失败，保持原桌面路径不变：{registryError}");
+            AppLog.Error(AppLogCategories.Shell, $"注册表兜底失败，保持原桌面路径不变：{registryError}");
             error = $"无法修改系统桌面路径，已保持原桌面不变（{registryError}）";
             return false;
         }
@@ -111,12 +112,12 @@ public sealed class KnownFolderService : IKnownFolderService
 
         if (!IsDesktopPathEqualTo(target))
         {
-            ShellLog.Error($"注册表已写入但读回的桌面路径与目标不一致，放弃切换：{target}");
+            AppLog.Error(AppLogCategories.Shell, $"注册表已写入但读回的桌面路径与目标不一致，放弃切换：{target}");
             error = "写入注册表后系统桌面路径仍与目标不一致，已放弃切换。";
             return false;
         }
 
-        ShellLog.Info($"SetDesktopPath 成功（注册表兜底，广播完成={broadcast}）：{target}");
+        AppLog.Info(AppLogCategories.Shell, $"SetDesktopPath 成功（注册表兜底，广播完成={broadcast}）：{target}");
         return true;
     }
 
@@ -130,14 +131,14 @@ public sealed class KnownFolderService : IKnownFolderService
 
         if (ShellHResult.Failed(hr))
         {
-            ShellLog.Warn($"SHSetKnownFolderPath 失败：{ShellHResult.Describe(hr)}");
+            AppLog.Warn(AppLogCategories.Shell, $"SHSetKnownFolderPath 失败：{ShellHResult.Describe(hr)}");
             return false;
         }
 
         // 读回校验：个别系统上 API 返回成功但注册表没落盘，此时继续走兜底。
         if (!IsDesktopPathEqualTo(target))
         {
-            ShellLog.Warn("SHSetKnownFolderPath 返回成功，但读回的桌面路径与目标不一致。");
+            AppLog.Warn(AppLogCategories.Shell, "SHSetKnownFolderPath 返回成功，但读回的桌面路径与目标不一致。");
             return false;
         }
 
@@ -158,7 +159,7 @@ public sealed class KnownFolderService : IKnownFolderService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("读回桌面路径失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "读回桌面路径失败", ex);
             return false;
         }
     }
@@ -192,7 +193,7 @@ public sealed class KnownFolderService : IKnownFolderService
 
         try
         {
-            ShellLog.Intent("WriteDesktopRegistry", $"target={target}");
+            AppLog.Intent(AppLogCategories.Shell, "WriteDesktopRegistry", $"target={target}");
 
             using (RegistryKey? userShellFolders = Registry.CurrentUser.OpenSubKey(ShellConstants.UserShellFoldersKey, writable: true))
             {
@@ -228,7 +229,7 @@ public sealed class KnownFolderService : IKnownFolderService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("写注册表兜底失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "写注册表兜底失败", ex);
             RestoreUserShellFoldersValue(oldUserShellValue, oldUserShellKind);
             error = "写入注册表失败（权限或策略限制）";
             return false;
@@ -246,11 +247,11 @@ public sealed class KnownFolderService : IKnownFolderService
         {
             using RegistryKey? key = Registry.CurrentUser.OpenSubKey(ShellConstants.UserShellFoldersKey, writable: true);
             key?.SetValue(ShellConstants.DesktopValueName, oldValue, oldKind);
-            ShellLog.Warn("已还原 User Shell Folders\\Desktop 为修改前的值。");
+            AppLog.Warn(AppLogCategories.Shell, "已还原 User Shell Folders\\Desktop 为修改前的值。");
         }
         catch (Exception ex)
         {
-            ShellLog.Error("还原 User Shell Folders\\Desktop 失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "还原 User Shell Folders\\Desktop 失败", ex);
         }
     }
 
@@ -288,19 +289,19 @@ public sealed class KnownFolderService : IKnownFolderService
                 ShellNativeMethods.CoTaskMemFree(buffer);
             }
 
-            ShellLog.Warn($"SHGetKnownFolderPath({displayName}) 失败：{ShellHResult.Describe(hr)}");
+            AppLog.Warn(AppLogCategories.Shell, $"SHGetKnownFolderPath({displayName}) 失败：{ShellHResult.Describe(hr)}");
         }
 
         if (allowRegistryFallback && TryReadDesktopFromRegistry(out string? registryPath) && registryPath is not null)
         {
-            ShellLog.Warn($"改用注册表读取{displayName}路径：{registryPath}");
+            AppLog.Warn(AppLogCategories.Shell, $"改用注册表读取{displayName}路径：{registryPath}");
             return registryPath;
         }
 
         string managed = Environment.GetFolderPath(fallback);
         if (!string.IsNullOrWhiteSpace(managed))
         {
-            ShellLog.Warn($"改用 Environment.SpecialFolder 读取{displayName}路径：{managed}");
+            AppLog.Warn(AppLogCategories.Shell, $"改用 Environment.SpecialFolder 读取{displayName}路径：{managed}");
             return managed;
         }
 
@@ -330,7 +331,7 @@ public sealed class KnownFolderService : IKnownFolderService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("从注册表读取桌面路径失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "从注册表读取桌面路径失败", ex);
             return false;
         }
     }

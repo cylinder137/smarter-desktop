@@ -62,6 +62,45 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] B2:Core/Diagnostics 统一日志入口(AppLog)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-diagnostics`(基线 `main` = `df08fdc`)
+- **改动原因**:9.1 已把 `Core/Diagnostics/**`(统一日志入口,7.7)划归 **B 轨**;B 轨首轮因当时 9.1 未认领该目录,把日志放在自己的 `Core/Shell/ShellLog.cs`。
+  7.7 要求日志记录切换 / 迁移 / 提权结果与失败堆栈,属**跨轨公共能力**(C / D 轨记录同步与迁移结果同样需要),
+  继续放在 Shell 目录会让其他轨道各自造轮子。
+- **改动内容**:
+  1. 新增 `Core/Diagnostics/AppLog.cs`(139 行):`public static class AppLog` + `AppLogCategories`。
+     四个方法 `Intent` / `Info` / `Warn` / `Error` **首参强制 category**(编译期保证来源可追溯,
+     不提供无 category 重载);`Error` 记录 `exception.ToString()`(含堆栈,7.7 明确要求记录失败堆栈,
+     原 `ShellLog` 只记类型与消息);落点仍为 `%LOCALAPPDATA%\SmartDesktop\logs\yyyy-MM-dd.log`,
+     UTF-8 无 BOM + LF、只追加、写入失败静默降级不阻断业务;新增 `internal LogDirectoryOverride` 供测试隔离。
+  2. 删除 `Core/Shell/ShellLog.cs`(88 行)。
+  3. B 轨 8 个实现文件共 **66 处**调用改为 `AppLog.X(AppLogCategories.Shell, ...)`,并补 `using`。
+  4. 新增 `tests/SmartDesktop.Core.Tests/Diagnostics/AppLogTests.cs`(171 行,8 用例):
+     默认目录落点、按本地日期分文件、级别与类别格式、意图日志格式、错误含堆栈、UTF-8 无 BOM + LF、
+     200 路并发写不丢行、写入失败不抛异常、空类别回落为 `Core/Unspecified`。
+     断言基于**本次写入的唯一标记**而非文件总行数,避免被并行测试类写进同一目录的日志干扰。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Diagnostics/AppLog.cs` | 全文 139 行 | 新增 |
+  | `src/SmartDesktop.Core/Shell/ShellLog.cs` | 全文 88 行 | 删除 |
+  | `src/SmartDesktop.Core/Shell/KnownFolderService.cs` | 20 处调用 + using 段 | `ShellLog.*` → `AppLog.*(AppLogCategories.Shell, ...)` |
+  | `src/SmartDesktop.Core/Shell/ElevatedApplyRunner.cs` | 15 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/StartupService.cs` | 11 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ElevationService.cs` | 7 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | 6 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ShellRefreshService.cs` | 5 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/PublicDesktopPathGuard.cs` | 1 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ShellNotifier.cs` | 1 处调用 + using 段 | 同上 |
+  | `tests/SmartDesktop.Core.Tests/Diagnostics/AppLogTests.cs` | 全文 171 行 | 新增 |
+- **回滚方式**:`git revert <本提交>`(会恢复 `Core/Shell/ShellLog.cs` 并还原 66 处调用),或丢弃分支 `feature/B-diagnostics`。
+  不涉及任何已冻结接口,`Core/Native/**` 与其他轨道文件均未改动。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **154 全绿**(基线 146 + 新增 8)。测试全程写临时目录,不触碰真实 `%LOCALAPPDATA%`。
+- **需 DOC 轨补**:9.5 的测试子目录表尚无 `Diagnostics` 行,应补
+  `| B | tests/SmartDesktop.Core.Tests/Diagnostics/ | SmartDesktop.Core.Tests.Diagnostics |`(B 轨已按该命名空间落地)。
+
 ### [DOC] C 轨 C3 决策:ADR-16 已收工,7.3.1 相对路径回退本轮补完
 
 - **提交**:与本条记录同一提交

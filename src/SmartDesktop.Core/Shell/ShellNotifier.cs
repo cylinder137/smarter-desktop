@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
@@ -72,7 +73,7 @@ internal static class ShellNotifier
 
             if (result == 0)
             {
-                ShellLog.Warn(
+                AppLog.Warn(AppLogCategories.Shell, 
                     $"WM_SETTINGCHANGE(\"ShellState\") 广播未在 {ShellConstants.BroadcastTimeoutMs} ms 内完成，" +
                     $"可能是某个顶层窗口无响应；错误码 {Marshal.GetLastPInvokeError()}。");
                 return false;

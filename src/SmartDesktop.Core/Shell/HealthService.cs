@@ -1,4 +1,5 @@
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Storage;
 
@@ -129,7 +130,7 @@ public sealed class HealthService : IHealthService
         };
 
         // 5.5 第 5 步：每次检查结果写入日志。
-        ShellLog.Info(
+        AppLog.Info(AppLogCategories.Shell, 
             $"健康检查：initialized={report.IsInitialized} rootVolumeReady={report.IsRootVolumeReady} " +
             $"desktopAvailable={report.IsCurrentDesktopAvailable} issues={report.Issues.Count} " +
             $"root={report.RootPath} desktop={report.CurrentDesktopPath}");
@@ -155,7 +156,7 @@ public sealed class HealthService : IHealthService
         }
 
         // 7.7：先写日志再执行系统级操作。
-        ShellLog.Intent("RestoreOriginalDesktop", $"target={settings.OriginalDesktopPath}");
+        AppLog.Intent(AppLogCategories.Shell, "RestoreOriginalDesktop", $"target={settings.OriginalDesktopPath}");
 
         if (!_knownFolders.TrySetDesktopPath(settings.OriginalDesktopPath, out string? setError))
         {
@@ -164,7 +165,7 @@ public sealed class HealthService : IHealthService
         }
 
         _refresh.NotifyAssociationsChanged();
-        ShellLog.Info($"已恢复原桌面：{settings.OriginalDesktopPath}");
+        AppLog.Info(AppLogCategories.Shell, $"已恢复原桌面：{settings.OriginalDesktopPath}");
 
         error = null;
         return true;
@@ -185,7 +186,7 @@ public sealed class HealthService : IHealthService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("健康检查读取桌面路径失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "健康检查读取桌面路径失败", ex);
             issues.Add(new HealthIssue
             {
                 Code = HealthIssueCode.CurrentDesktopMissing,
@@ -231,7 +232,7 @@ public sealed class HealthService : IHealthService
                 }
                 else
                 {
-                    ShellLog.Info($"仓库根目录为 UNC 路径，改用目录存在性判定：{rootPath}");
+                    AppLog.Info(AppLogCategories.Shell, $"仓库根目录为 UNC 路径，改用目录存在性判定：{rootPath}");
                 }
 
                 return exists;
@@ -242,7 +243,7 @@ public sealed class HealthService : IHealthService
         catch (Exception ex)
         {
             // USB / 未挂载卷 / 非法盘符都会走到这里，一律按"卷不可用"处理。
-            ShellLog.Warn($"卷就绪判定失败（{ex.GetType().Name}: {ex.Message}）：{rootPath}");
+            AppLog.Warn(AppLogCategories.Shell, $"卷就绪判定失败（{ex.GetType().Name}: {ex.Message}）：{rootPath}");
             detail = $"{rootPath}（{ex.GetType().Name}）";
             return false;
         }

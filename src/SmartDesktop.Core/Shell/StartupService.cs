@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
@@ -57,13 +58,13 @@ public sealed class StartupService : IStartupService
         string? executable = ResolveExecutablePath();
         if (executable is null)
         {
-            ShellLog.Warn("IsEnabled：无法确定当前可执行文件路径，按未启用处理。");
+            AppLog.Warn(AppLogCategories.Shell, "IsEnabled：无法确定当前可执行文件路径，按未启用处理。");
             return false;
         }
 
         if (!TryReadShortcutTarget(path, out string? target) || target is null)
         {
-            ShellLog.Warn($"IsEnabled：无法解析自启快捷方式目标，按未启用处理：{path}");
+            AppLog.Warn(AppLogCategories.Shell, $"IsEnabled：无法解析自启快捷方式目标，按未启用处理：{path}");
             return false;
         }
 
@@ -71,7 +72,7 @@ public sealed class StartupService : IStartupService
         bool matches = string.Equals(target, executable, StringComparison.OrdinalIgnoreCase);
         if (!matches)
         {
-            ShellLog.Warn($"IsEnabled：自启快捷方式目标与当前程序不一致（{target}），按未启用处理。");
+            AppLog.Warn(AppLogCategories.Shell, $"IsEnabled：自启快捷方式目标与当前程序不一致（{target}），按未启用处理。");
         }
 
         return matches;
@@ -91,7 +92,7 @@ public sealed class StartupService : IStartupService
         string path = ShortcutPath;
 
         // 7.7：覆盖已有 .lnk 属于破坏性操作，先写日志再执行。
-        ShellLog.Intent("EnableAutoStart", $"shortcut={path} target={executable} args={TrayArgument}");
+        AppLog.Intent(AppLogCategories.Shell, "EnableAutoStart", $"shortcut={path} target={executable} args={TrayArgument}");
 
         string directory = Path.GetDirectoryName(path) ?? throw new InvalidOperationException("自启目录路径异常。");
         Directory.CreateDirectory(directory);
@@ -115,7 +116,7 @@ public sealed class StartupService : IStartupService
             throw new IOException($"自启快捷方式保存后仍不存在：{path}");
         }
 
-        ShellLog.Info($"已启用开机自启：{path}");
+        AppLog.Info(AppLogCategories.Shell, $"已启用开机自启：{path}");
     }
 
     /// <inheritdoc/>
@@ -129,10 +130,10 @@ public sealed class StartupService : IStartupService
         }
 
         // 7.7：删除前先写日志。
-        ShellLog.Intent("DisableAutoStart", $"shortcut={path}");
+        AppLog.Intent(AppLogCategories.Shell, "DisableAutoStart", $"shortcut={path}");
 
         File.Delete(path);
-        ShellLog.Info($"已关闭开机自启：{path}");
+        AppLog.Info(AppLogCategories.Shell, $"已关闭开机自启：{path}");
     }
 
     private string? ResolveExecutablePath()
@@ -169,7 +170,7 @@ public sealed class StartupService : IStartupService
             ShellNativeMethods.CoTaskMemFree(buffer);
         }
 
-        ShellLog.Warn($"SHGetKnownFolderPath(FOLDERID_Startup) 失败：{ShellHResult.Describe(hr)}，改用 Environment.SpecialFolder.Startup。");
+        AppLog.Warn(AppLogCategories.Shell, $"SHGetKnownFolderPath(FOLDERID_Startup) 失败：{ShellHResult.Describe(hr)}，改用 Environment.SpecialFolder.Startup。");
 
         string managed = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
         if (string.IsNullOrWhiteSpace(managed))
@@ -194,7 +195,7 @@ public sealed class StartupService : IStartupService
                 int loadHr = persist.Load(shortcutPath, ShellConstants.StgmRead);
                 if (ShellHResult.Failed(loadHr))
                 {
-                    ShellLog.Warn($"读取 .lnk 失败（Load）：{ShellHResult.Describe(loadHr)}");
+                    AppLog.Warn(AppLogCategories.Shell, $"读取 .lnk 失败（Load）：{ShellHResult.Describe(loadHr)}");
                     return false;
                 }
 
@@ -202,7 +203,7 @@ public sealed class StartupService : IStartupService
                 int hr = link.GetPath(buffer, buffer.Capacity, 0, ShellConstants.SlgpDefault);
                 if (ShellHResult.Failed(hr))
                 {
-                    ShellLog.Warn($"读取 .lnk 失败（GetPath）：{ShellHResult.Describe(hr)}");
+                    AppLog.Warn(AppLogCategories.Shell, $"读取 .lnk 失败（GetPath）：{ShellHResult.Describe(hr)}");
                     return false;
                 }
 
@@ -218,7 +219,7 @@ public sealed class StartupService : IStartupService
         }
         catch (Exception ex)
         {
-            ShellLog.Error($"解析 .lnk 目标失败：{shortcutPath}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"解析 .lnk 目标失败：{shortcutPath}", ex);
             return false;
         }
     }
