@@ -11,4 +11,10 @@ public static class ElevationOperationKinds
 {
     /// <summary>把公共桌面中的 .lnk 移出（副本已在 links 中）。</summary>
     public const string MoveToLibrary = "moveToLibrary";
+
+    /// <summary>把公共桌面中的普通文件移到目标目录（ADR-15）。</summary>
+    public const string MoveToFile = "moveToFile";
+
+    /// <summary>把仓库内的 .lnk 复制回公共桌面，使其成为通用项（ADR-19）。</summary>
+    public const string RestoreToPublicDesktop = "restoreToPublicDesktop";
 }

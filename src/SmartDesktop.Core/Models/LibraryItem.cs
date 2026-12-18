@@ -59,6 +59,10 @@ public sealed record LibraryItem
     [JsonPropertyName("isBroken")]
     public bool IsBroken { get; init; }
 
+    /// <summary>通用项标记：为 true 表示仍是"所有人都能看到的桌面图标"（仍在公共桌面，6.3、ADR-03）。</summary>
+    [JsonPropertyName("isCommon")]
+    public bool IsCommon { get; init; }
+
     /// <summary>首次入库时间（UTC）。</summary>
     [JsonPropertyName("addedAt")]
     public DateTime AddedAt { get; init; }
