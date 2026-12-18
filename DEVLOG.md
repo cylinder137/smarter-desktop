@@ -62,6 +62,44 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] 契约面 v2 冻结(ADR-18)+ 新提权 op 授权(ADR-19)+ 9.5 补 Diagnostics 行
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进;同批快进合入 B 轨 `2ec4585` 统一日志入口)
+- **改动原因**:
+  1. ADR-017 只**受理**了 E 轨暴露的 8 处契约缺口,**没有冻结签名** —— 正文「决策(建议)」措辞仍是建议,「影响」一节写的是"G1 ~ G4 若被采纳,按 9.2 走「提出 → 通知 → 冻结新版本」"。9.2 的第三步「冻结新版本」未完成,B 轨因此无法落地 `IWindowStyleService`,E 轨无法安全删除 `App/Ports/**`。
+  2. B 轨的 `restoreToPublicDesktop` 缺**单独 ADR**(7.5 + ADR-017 决策 3),未获授权不能实现。
+  3. B 轨已按 `SmartDesktop.Core.Tests.Diagnostics` 落地测试目录,9.5 表无对应行,下次验收会被判越界建目录。
+  4. 另发现 ADR-017 **文档缺陷**:文件头引用了文末「验收方裁决」章节,但全文没有该章节。
+- **改动内容**:
+  1. 新增 `docs/adr/ADR-018-contract-surface-v2-freeze.md`:把 G1 ~ G5 落成可照抄的签名。新增接口签名**沿用 E 轨端口原样**;订正 `AddShortcut` → `AddShortcuts`(以 E 轨端口的复数批量形式为准);给出契约文件 / 实现归属与解锁关系;v1 的 11 个接口签名一字不改。
+  2. 新增 `docs/adr/ADR-019-restore-to-public-desktop-op.md`:授权新 op `restoreToPublicDesktop`(复制回公共桌面、目标固定为公共桌面目录、不接受 `targetDirectory`、白名单根取自本地状态指针、已存在不覆盖);并明确"移出类"与"写入类"op 的校验方向不同。
+  3. `docs/adr/ADR-017-e-track-contract-gaps.md` 补「验收方裁决」章节:G1 ~ G8 逐条落点 + 指向 ADR-18 / ADR-19,并同步文件头待办行(**修复引用了不存在章节的缺陷**);正文其余内容保留原稿不改写。
+  4. `DESIGN.md` 同步:0.3 台账登记 ADR-18 / ADR-19;3.2 schema 与字段语义补 `isCommon`;3.4 schema 与字段说明补 6 个设置字段与 `floatingBall.placement`;7.5 补新 op 与两类 op 校验方向;8.4 契约面 v2 段改指 ADR-18;9.1 A2 行补 ADR-19 与「四个契约文件」;9.5 B 行补 `/Diagnostics/`。
+  5. 新增 `docs/wave2/A2-TRACK-BRIEF.md`:A2 追加波次任务书 —— 契约面 v2 四个契约文件、模型扩展、存储(`LocalStateStore` / `RepositoryInitializer` / JsonStore 防降级)、组合根、测试归属与写入边界。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L58-L59 | 0.3 台账登记 ADR-18 / ADR-19 |
+  | `DESIGN.md` | L205、L226 | 3.2 补 `isCommon` 示例与字段语义 |
+  | `DESIGN.md` | L273-L276、L279、L294-L296 | 3.4 补 6 个设置字段、`floatingBall.placement` 与字段说明 |
+  | `DESIGN.md` | L650、L652 | 7.5 补 `restoreToPublicDesktop` 与两类 op 校验方向 |
+  | `DESIGN.md` | L830 | 8.4 契约面 v2 段改指 ADR-18,订正 `AddShortcuts` |
+  | `DESIGN.md` | L897 | 9.1 A2 行补 ADR-19 与契约文件清单 |
+  | `DESIGN.md` | L936 | 9.5 B 行补 `/Diagnostics/` 测试目录 |
+  | `docs/adr/ADR-017-e-track-contract-gaps.md` | L12、L76-L96 | 补「验收方裁决」章节并同步待办行 |
+  | `docs/adr/ADR-018-contract-surface-v2-freeze.md` | 新增,共 149 行 | 契约面 v2 冻结(G1 ~ G5 逐条定稿) |
+  | `docs/adr/ADR-019-restore-to-public-desktop-op.md` | 新增,共 49 行 | 新提权 op `restoreToPublicDesktop` 授权 |
+  | `docs/wave2/A2-TRACK-BRIEF.md` | 新增,共 59 行 | A2 追加波次任务书 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;若只撤销新增 ADR,删除对应文件并同时还原 `DESIGN.md` 的 L58-L59、L650、L652、L830、L897 与 ADR-017 的 L12 / L76-L96。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **154 全绿**(基线为 B 轨 Diagnostics 合入后的 154)。
+  - ADR-018 §1 / §2 / §5 的接口签名与 E 轨 `src/SmartDesktop.App/Ports/*.cs` 逐字比对一致;§3 按 E 轨端口订正为 `AddShortcuts`。
+  - 全文检索 `AddShortcut(` 已无单数残留。
+  - ADR-017 文件头引用的「验收方裁决」章节已实际存在(L76 起)。
+  - 9.5 B 行与 B 轨实际目录 `tests/SmartDesktop.Core.Tests/Diagnostics/` 一致。
+  - 本批只改文档,未触碰任何 `.cs` 文件;`git status` 仅含本条 5 个文件。
+
 ### [B] B2:Core/Diagnostics 统一日志入口(AppLog)
 
 - **提交**:与本条记录同一提交
