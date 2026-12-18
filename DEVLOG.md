@@ -62,6 +62,41 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 窗口与控件迁移到 WPF-UI:三窗口换 FluentWindow,按钮 / 输入框换 ui 控件(悬浮球不动)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:ADR-21 落地第二步。上一步只切了主题体系,本步把窗口外壳与高频控件换成 WPF-UI,让界面真正获得 Fluent 观感;**悬浮球按 ADR-21 决策 6 保持原生 `Window` 不动**。
+- **改动内容**:
+  1. 三个窗口根元素 `<Window>` → `<ui:FluentWindow>`,对应 code-behind 基类 `Window` → `FluentWindow`(`using Wpf.Ui.Controls;`)。
+  2. **主窗口**启用 Mica + 自绘标题栏:`WindowBackdropType="Mica"` + `ExtendsContentIntoTitleBar="True"`,根 `Grid` 新增第 0 行放 `<ui:TitleBar Grid.Row="0" Title="SmartDesktop" />`,原三行整体下移(健康提示条 0→1、主体 1→2、底部状态条 2→3)。
+  3. **向导与对话框不启用 Mica**:WPF-UI 要求背景效果必须配合 `ExtendsContentIntoTitleBar`,模态小窗保留系统标题栏更简单,故只换窗口基类与控件。
+  4. 34 个 `<Button>` → `<ui:Button>`(主窗口 25 / 向导 6 / 对话框 2 / 状态条 1),样式映射 `PrimaryButtonStyle`→`Appearance="Primary"`、`SecondaryButtonStyle`→`"Secondary"`、`DangerButtonStyle`→`"Danger"`;6 个 `<TextBox>` → `<ui:TextBox`。`ComboBox` / `CheckBox` / `ProgressBar` 保持 WPF 原生类型(外观由 WPF-UI 控件字典统一改写)。
+  5. 对话框「确认」按钮的危险态:由内联 `Style` + `DataTrigger` 改为 `Appearance="{Binding IsDangerous, Converter={StaticResource BoolToAppearance}}"`,新增 `Converters/BoolToAppearanceConverter.cs`(避免依赖 WPF-UI 默认样式键的 `StaticResource` 解析时机)。
+  6. 新增 `Resources/Overrides.xaml`(合并在 WPF-UI 字典之后):给 `ui:Button` 补回 `Margin="0,0,8,0"`——原间距由自建按钮样式提供,不补回同一行按钮会贴在一起。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Views/MainWindow.xaml` | L1-L521 | 根换 `ui:FluentWindow`;Mica + 自绘标题栏;25 个按钮 / 4 个输入框换 ui 控件 |
+  | `src/SmartDesktop.App/Views/MainWindow.xaml.cs` | L4、L15 | 新增 `using Wpf.Ui.Controls;`,基类改 `FluentWindow` |
+  | `src/SmartDesktop.App/Views/WizardWindow.xaml` | L1-L206 | 根换 `ui:FluentWindow`(无 Mica);6 按钮 / 1 输入框 |
+  | `src/SmartDesktop.App/Views/WizardWindow.xaml.cs` | L4、L14 | 同上 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L1-L146 | 根换 `ui:FluentWindow`(无 Mica);2 按钮 / 1 输入框;确认按钮改转换器绑定 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml.cs` | L3、L14 | 同上 |
+  | `src/SmartDesktop.App/Controls/OperationStatusBar.xaml` | L1-L39 | 1 个按钮换 `ui:Button` |
+  | `src/SmartDesktop.App/Converters/BoolToAppearanceConverter.cs` | 新增,共 28 行 | 布尔 → `ControlAppearance`(危险态用 Danger) |
+  | `src/SmartDesktop.App/Resources/Overrides.xaml` | 新增,共 16 行 | `ui:Button` 间距覆盖层 |
+  | `src/SmartDesktop.App/Resources/Styles.xaml` | L12 | 注册 `BoolToAppearance` 转换器资源 |
+  | `src/SmartDesktop.App/App.xaml` | L19-L20 | 末尾合并 `Resources/Overrides.xaml` |
+- **回滚方式**:`git revert <本次提交>`;或按上表逐文件还原(三个窗口根元素与 code-behind 基类、按钮 / 输入框标签与 `Appearance`、删除 `Overrides.xaml` 与 `BoolToAppearanceConverter.cs`、去掉 `App.xaml` 末尾字典与 `Styles.xaml` L12)。悬浮球文件本提交未触碰,回滚无影响。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **App 56 + Core 230 全绿**(测试都在 ViewModel 层,未受控件替换影响)。
+  - 运行期冒烟(`--services` 注入内存假实现,不碰真实桌面):主窗口路径进程存活、窗口标题 `SmartDesktop`、stderr 为空;向导路径(`SMARTDESKTOP_FAKE_NOT_INITIALIZED=1`)进程存活、stderr 为空。
+  - **踩坑**:首次冒烟直接崩溃——`InvalidOperationException: Cannot apply backdrop effect if ExtendsContentIntoTitleBar is false`(`FluentWindow.OnBackdropTypeChanged`)。即 WPF-UI 用背景效果必须自绘标题栏,主窗口已按此补 `ExtendsContentIntoTitleBar` + `TitleBar`,向导 / 对话框改为不启用 Mica。
+  - **未验证**:对话框实际弹出效果(需人工交互触发)、Mica 在 Windows 11 上的实际观感与 Windows 10 降级效果、100% / 150% 缩放布局;9 处 `CardBorderStyle` 的 `Border` 尚未迁到 `ui:Card`(`Card` 是 `ContentControl`,需逐处去掉 `BorderBrush` / `BorderThickness` / `CornerRadius`),留作后续。
+
+---
+
 ### [E] 接入 WPF-UI 基础:主题体系切换 + 许可副本(ADR-21 落地第一步)
 
 - **提交**:与本条记录同一提交

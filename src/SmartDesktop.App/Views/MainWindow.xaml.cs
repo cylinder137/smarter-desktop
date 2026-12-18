@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Input;
 using SmartDesktop.App.ViewModels;
+using Wpf.Ui.Controls;
 
 namespace SmartDesktop.App.Views;
 
@@ -11,7 +12,7 @@ namespace SmartDesktop.App.Views;
 /// Code-Behind 只做纯视图层的事：拖拽手势与事件转发（8.4：不在 Code-Behind 中调用 P/Invoke）。
 /// 业务动作全部落到 <see cref="DesktopsPageViewModel"/>。
 /// </remarks>
-public partial class MainWindow : Window
+public partial class MainWindow : FluentWindow
 {
     private Point _dragStartPoint;
     private LibraryItemViewModel? _dragCandidate;

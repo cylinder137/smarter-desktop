@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows;
 using SmartDesktop.App.ViewModels;
+using Wpf.Ui.Controls;
 
 namespace SmartDesktop.App.Views;
 
@@ -10,7 +11,7 @@ namespace SmartDesktop.App.Views;
 /// <remarks>
 /// 窗口只负责显示与关闭；步骤逻辑全在 <see cref="WizardViewModel"/> 与各步骤视图模型里。
 /// </remarks>
-public partial class WizardWindow : Window
+public partial class WizardWindow : FluentWindow
 {
     private readonly WizardViewModel _viewModel;
 

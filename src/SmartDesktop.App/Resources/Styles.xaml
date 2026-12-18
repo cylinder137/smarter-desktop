@@ -9,6 +9,7 @@
     -->
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:InverseBooleanConverter x:Key="InverseBool" />
+    <conv:BoolToAppearanceConverter x:Key="BoolToAppearance" />
 
     <Style x:Key="PrimaryButtonStyle" TargetType="Button">
         <Setter Property="Padding" Value="14,7" />
