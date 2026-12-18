@@ -19,9 +19,16 @@ namespace SmartDesktop.Core.Desktops;
 /// <strong>Rename</strong> 只改显示名，不动磁盘目录名（3.1 显示名与目录名解耦）。
 /// </para>
 /// <para>
-/// <strong>Delete</strong> 严格按 5.6 的顺序：先备份全部 .lnk 进 links → 询问（由 UI 层把
-/// <c>keepFiles</c> 传进来）→ 保留则归档非快捷方式文件到 <c>files\&lt;同名&gt;</c> 子目录 →
-/// 删桌面文件夹与 JSON 条目 → 删的是当前桌面则切默认桌面。文件仓库桌面不可删除。
+/// <strong>Delete</strong> 按 5.6：先备份全部 .lnk 进 links → 询问（由 UI 层把 <c>keepFiles</c> 传进来）→
+/// 保留则归档非快捷方式文件到 <c>files\&lt;同名&gt;</c> 子目录 → 删的是当前桌面则<strong>先切到备用桌面并确认成功</strong>
+/// → 最后才删桌面文件夹与 JSON 条目。文件仓库桌面不可删除。
+/// </para>
+/// <para>
+/// <strong>为什么"先切换、后删除"</strong>：5.6 把"切到默认/剩余桌面"列在删除之后，但那是<strong>结果要求</strong>而不是
+/// 执行顺序。删除当前桌面时系统桌面路径仍指向待删目录，若先删目录再切换，一旦切换失败，系统与两个
+/// <c>currentDesktopId</c> 就会指向一个已不存在的目录，且调用方收不到失败（<c>Delete</c> 无返回值）。
+/// 因此实现上把切换前置：切换失败即抛 <see cref="IOException"/> 中止，<strong>旧目录、JSON 条目与设置全部保持原样</strong>；
+/// 切换成功后再删目录，此时系统桌面已不再指向它。
 /// </para>
 /// <para>
 /// <strong>SwitchTo</strong> 严格按 5.3 的六步：校验 → 同步 .lnk → 改已知文件夹路径 → 刷新 Shell →
@@ -216,31 +223,49 @@ public sealed class DesktopService : IDesktopService
                     $"「{target.DisplayName}」中有文件归档失败，为避免丢失数据已中止删除；请检查日志后重试。");
             }
 
-            // 5.6 第 3/4 步：删除桌面文件夹。
-            DeleteDirectory(target);
-
-            // 5.6：删除 JSON 条目；链接库条目保留（其他桌面可能仍在用）。
-            document.Desktops.RemoveAt(index);
-
-            // 3.3：两个 currentDesktopId 冗余保存，以 settings 为准；任一指向被删桌面都要切走。
+            // 5.6 第 4 步：**先切换、后删除**。
+            // 删除的是当前桌面时，系统桌面路径此刻仍指向待删目录；若先删目录再切换，一旦切换失败，
+            // 系统与两个 currentDesktopId 就会指向一个已经不存在的目录，且调用方收不到失败。
+            // 因此这里先切到备用桌面并确认成功，失败则整体中止：旧目录、JSON 条目与设置全部保持原样。
             bool deletedCurrent =
                 string.Equals(document.CurrentDesktopId, target.Id, StringComparison.Ordinal)
                 || string.Equals(_settings.Current.CurrentDesktopId, target.Id, StringComparison.Ordinal);
-            SaveCatalog(document);
 
-            // 5.6 第 4 步：删除的是当前桌面 → 切到默认桌面（默认桌面也被删则切第一个剩余桌面）。
             if (deletedCurrent)
             {
-                DesktopDefinition? fallback = FindDefaultDesktop(document.Desktops) ?? document.Desktops.FirstOrDefault();
-                if (fallback is not null)
+                List<DesktopDefinition> remaining = document.Desktops
+                    .Where(d => !string.Equals(d.Id, target.Id, StringComparison.Ordinal))
+                    .ToList();
+
+                DesktopDefinition? fallback = FindDefaultDesktop(remaining) ?? remaining.FirstOrDefault();
+
+                if (fallback is null)
                 {
-                    SwitchTo(fallback.Id, out string? error);
-                    if (error is not null)
-                    {
-                        MigrationLog.Error($"删除当前桌面后切换到「{fallback.DisplayName}」失败：{error}");
-                    }
+                    throw new InvalidOperationException(
+                        "这是最后一个桌面，删除后没有可切换的桌面；已中止删除，原桌面与设置均未改动。");
+                }
+
+                if (!SwitchTo(fallback.Id, out string? switchError))
+                {
+                    MigrationLog.Error(
+                        $"删除中止：切换到备用桌面「{fallback.DisplayName}」失败（{switchError}）；" +
+                        $"原桌面目录、JSON 条目与 currentDesktopId 均保持不变。");
+
+                    throw new IOException(
+                        $"已中止删除：切换到备用桌面「{fallback.DisplayName}」失败（{switchError}）。" +
+                        "原桌面与设置均未改动，请稍后重试。");
                 }
             }
+
+            // 5.6 第 3/4 步：删除桌面文件夹（此时系统桌面已不再指向它）。
+            DeleteDirectory(target);
+
+            // 5.6：删除 JSON 条目；链接库条目保留（其他桌面可能仍在用）。
+            // SwitchTo 已经把 currentDesktopId 写进 desktops.json / settings，这里必须重新读取，
+            // 不能用删除前的旧快照覆盖，否则会把刚切换成功的当前桌面改回被删桌面。
+            DesktopCatalogDocument latest = LoadCatalogForWrite();
+            latest.Desktops.RemoveAt(FindIndex(latest, target.Id));
+            SaveCatalog(latest);
         }
     }
 
@@ -321,13 +346,14 @@ public sealed class DesktopService : IDesktopService
     }
 
     /// <summary>
-    /// 整体替换某桌面的链接清单并落盘（ADR-17 追加成员）。
+    /// 整体替换某桌面的链接清单并落盘（ADR-18 §3 冻结签名）。
     /// </summary>
     /// <param name="desktopId">桌面 id。</param>
     /// <param name="shortcutIds">新的链接库条目 id 集合。</param>
     /// <exception cref="ArgumentException"><paramref name="desktopId"/> 为空。</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="shortcutIds"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="InvalidOperationException">找不到该桌面。</exception>
-    public void SetShortcutIds(string desktopId, IEnumerable<string> shortcutIds)
+    public void SetShortcutIds(string desktopId, IReadOnlyCollection<string> shortcutIds)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(desktopId);
         ArgumentNullException.ThrowIfNull(shortcutIds);
@@ -350,16 +376,17 @@ public sealed class DesktopService : IDesktopService
     }
 
     /// <summary>
-    /// 把一个链接库条目加入某桌面的清单（ADR-17 追加成员）。
+    /// 把若干链接库条目加入某桌面的清单（ADR-18 §3 冻结签名：批量、复数）。
     /// </summary>
     /// <param name="desktopId">桌面 id。</param>
-    /// <param name="shortcutId">链接库条目 id。</param>
-    /// <exception cref="ArgumentException">参数为空。</exception>
+    /// <param name="shortcutIds">要加入的链接库条目 id 集合；已在清单内的忽略（幂等）。</param>
+    /// <exception cref="ArgumentException"><paramref name="desktopId"/> 为空。</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="shortcutIds"/> 为 <see langword="null"/>。</exception>
     /// <exception cref="InvalidOperationException">找不到该桌面。</exception>
-    public void AddShortcut(string desktopId, string shortcutId)
+    public void AddShortcuts(string desktopId, IReadOnlyCollection<string> shortcutIds)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(desktopId);
-        ArgumentException.ThrowIfNullOrWhiteSpace(shortcutId);
+        ArgumentNullException.ThrowIfNull(shortcutIds);
 
         lock (_sync)
         {
@@ -367,12 +394,25 @@ public sealed class DesktopService : IDesktopService
             int index = FindIndex(document, desktopId);
             DesktopDefinition existing = document.Desktops[index];
 
-            if (existing.ShortcutIds.Contains(shortcutId, StringComparer.Ordinal))
+            List<string> ids = [.. existing.ShortcutIds];
+            bool changed = false;
+
+            foreach (string id in shortcutIds)
+            {
+                if (string.IsNullOrWhiteSpace(id) || ids.Contains(id, StringComparer.Ordinal))
+                {
+                    continue;
+                }
+
+                ids.Add(id);
+                changed = true;
+            }
+
+            if (!changed)
             {
                 return;
             }
 
-            List<string> ids = [.. existing.ShortcutIds, shortcutId];
             document.Desktops[index] = existing with { ShortcutIds = ids };
             SaveCatalog(document);
 

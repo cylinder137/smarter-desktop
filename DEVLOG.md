@@ -62,6 +62,46 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 审查修复:删除当前桌面改为"先切换后删除";公共桌面路径读不到时中止计划;清单写入成员对齐 ADR-18
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(基线 `main` = `bbf2be1`)
+- **改动原因**:验收方审查 `27aff9f` 提出两项数据安全阻塞问题,另有一项与新冻结的 ADR-18 签名不一致:
+  1. **删除当前桌面的顺序**:`Delete` 先删目录、后切备用桌面,切换失败只记日志。系统桌面路径与两个
+     `currentDesktopId` 会指向一个已删除的目录,且调用方收不到失败(`Delete` 无返回值)。不满足 5.6
+     "删除当前桌面后切到默认/剩余桌面"的预期。
+  2. **公共桌面路径读取失败静默降级**:`TryGetPublicDesktopPath()` 返回 `null` 后,`RequiresElevation`
+     一律为 `false`,公共桌面项在 `Execute` 期按普通文件移动,绕过提权与目标白名单校验(7.5 / ADR-15)。
+  3. **ADR-18 §3 冻结签名**:清单写入成员应为 `SetShortcutIds(string, IReadOnlyCollection<string>)` 与
+     `AddShortcuts(string, IReadOnlyCollection<string>)`(复数、批量,以 E 轨端口为准);原实现是 ADR-17 的
+     `IEnumerable<string>` + 单数 `AddShortcut(string, string)`。
+- **改动内容**:
+  - `Delete`:切换前置。备份 .lnk → 归档 → **删的是当前桌面则先切备用桌面并确认成功** → 才删目录 → 重新读取
+    `desktops.json` 再移除条目(避免用删除前的旧快照覆盖 `SwitchTo` 刚写入的 `currentDesktopId`)。
+    切换失败 / 无可切换桌面 → 抛异常中止,**旧目录、JSON 条目与设置全部保持原样**。
+  - `FileMigrationService`:`IKnownFolderService` 改为**必填**依赖;读不到公共桌面路径时不再静默降级,
+    只放行"能证明在用户桌面之下"的源根,其余一律抛 `InvalidOperationException` 中止计划(计划期只读,不动文件)。
+  - `DesktopService`:清单写入成员改为 ADR-18 冻结签名。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L21-L34 | 类注释补"先切换、后删除"的理由 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L192-L265 | `Delete` 改为切换前置 + 失败中止 + 重新读取后删条目 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L356-L419 | `SetShortcutIds` / `AddShortcuts` 改为 ADR-18 冻结签名 |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L34-L80 | `knownFolders` 改为必填(两个构造都校验) |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L87-L102 | `Plan` 读不到公共桌面路径时走 `EnsureRootsProvablyNotPublic` |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L497-L575 | 新增 `TryGetUserDesktopPath` / `EnsureRootsProvablyNotPublic`;`IsUnderPublicDesktop` 泛化为 `IsUnderDirectory` |
+  | `tests/SmartDesktop.Core.Tests/Migration/MigrationFakes.cs` | L34-L70 | fake 增 `ThrowOnGetPublicDesktop` / `ThrowOnGetDesktop` / `BeforeSetDesktopPath` |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | L34-L41 | 新增 `CreateService` 统一注入 fake 已知文件夹 |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | L102-L160 | 新增 3 个用例:公共桌面路径读失败中止 / 只扫用户桌面照常 / 两个路径都读不到中止 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L264-L341 | 新增 3 个用例:先切换成功再删目录 / 切换失败中止且原状保留 / 最后一个桌面中止 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L451-L471 | `AddShortcut` 用例改为批量 `AddShortcuts` |
+- **回滚方式**:`git revert <本提交>`;或按上表逐文件 `git checkout <上一提交> -- <路径>`。
+  `Delete` 回滚会恢复"先删后切"的旧行为(审查已判定不安全),回滚前请确认。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **183 通过**(上一版 177 + 本次新增 6),失败 0。
+- **遗留**:5.6 的步骤文字仍把"切到默认/剩余桌面"列在删除之后,本次按"结果要求"实现为切换前置;
+  是否需要 ADR 订正 5.6 的步骤顺序,由 DOC 轨裁决(D 轨不写 `docs/**`)。
+
 ### [D] 实现 IFileMigrationService 与 IDesktopService(迁移归档 + 桌面增删改查切换)
 
 - **提交**:与本条记录同一提交

@@ -262,6 +262,81 @@ public sealed class DesktopServiceTests
     }
 
     [Fact]
+    public void Delete_当前桌面_先切换成功再删目录()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition defaultDesktop = harness.Service.Create(RepositoryLayout.DefaultDesktopDisplayName);
+        DesktopDefinition current = harness.Service.Create("当前");
+        File.WriteAllText(Path.Combine(current.Path, "笔记.txt"), "note");
+
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = current.Id });
+
+        // 审查修复：切换到备用桌面时，被删桌面目录必须**仍然存在**（先切换、后删除）。
+        bool? targetExistedAtSwitch = null;
+        harness.KnownFolders.BeforeSetDesktopPath = path =>
+        {
+            if (string.Equals(path, defaultDesktop.Path, StringComparison.OrdinalIgnoreCase))
+            {
+                targetExistedAtSwitch = Directory.Exists(current.Path);
+            }
+        };
+
+        harness.Service.Delete(current.Id, keepFiles: false);
+
+        Assert.True(targetExistedAtSwitch);
+        Assert.False(Directory.Exists(current.Path));
+
+        // 两个 currentDesktopId 都已指向备用桌面（重新读取，验证没有被旧快照覆盖）。
+        Assert.Equal(defaultDesktop.Id, harness.Settings.Current.CurrentDesktopId);
+        DesktopCatalogDocument document = harness.Store
+            .Load<DesktopCatalogDocument>(RepositoryLayout.GetDesktopsFilePath(harness.Root)).Value;
+        Assert.Equal(defaultDesktop.Id, document.CurrentDesktopId);
+        Assert.DoesNotContain(document.Desktops, d => d.Id == current.Id);
+    }
+
+    [Fact]
+    public void Delete_当前桌面切换失败_中止删除且原状全部保留()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition defaultDesktop = harness.Service.Create(RepositoryLayout.DefaultDesktopDisplayName);
+        DesktopDefinition current = harness.Service.Create("当前");
+        string note = Path.Combine(current.Path, "笔记.txt");
+        File.WriteAllText(note, "note");
+
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = current.Id });
+
+        // 让切换到备用桌面在 5.3 第 3 步失败。
+        harness.KnownFolders.FailNextSet = true;
+
+        IOException ex = Assert.Throws<IOException>(() => harness.Service.Delete(current.Id, keepFiles: false));
+
+        Assert.Contains("已中止删除", ex.Message);
+
+        // 旧目录、其中的文件、JSON 条目与设置全部保持原样。
+        Assert.True(Directory.Exists(current.Path));
+        Assert.True(File.Exists(note));
+        Assert.Contains(harness.Service.GetDesktops(), d => d.Id == current.Id);
+        Assert.Equal(current.Id, harness.Settings.Current.CurrentDesktopId);
+
+        // 系统桌面路径没有被留在一个已删除的目录上（SwitchTo 内部已回滚）。
+        Assert.Equal(harness.KnownFolders.GetDesktopPath(), harness.KnownFolders.LastSetPath);
+        Assert.True(Directory.Exists(defaultDesktop.Path));
+    }
+
+    [Fact]
+    public void Delete_最后一个桌面_中止删除()
+    {
+        using var harness = new Harness(new TempDirectory());
+        DesktopDefinition only = harness.Service.Create("唯一");
+        harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = only.Id });
+
+        Assert.Throws<InvalidOperationException>(() => harness.Service.Delete(only.Id, keepFiles: false));
+
+        Assert.True(Directory.Exists(only.Path));
+        Assert.Contains(harness.Service.GetDesktops(), d => d.Id == only.Id);
+    }
+
+    [Fact]
     public void SwitchTo_校验失败_不改动系统()
     {
         using var harness = new Harness(new TempDirectory());
@@ -374,21 +449,24 @@ public sealed class DesktopServiceTests
     }
 
     [Fact]
-    public void AddShortcut_幂等且当前桌面立即同步()
+    public void AddShortcuts_幂等且当前桌面立即同步()
     {
         using var harness = new Harness(new TempDirectory());
-        LibraryItem item = harness.SeedLibraryItem("App.lnk", harness.Dir.Combine("app.exe"));
+        LibraryItem first = harness.SeedLibraryItem("App.lnk", harness.Dir.Combine("app.exe"));
+        LibraryItem second = harness.SeedLibraryItem("Other.lnk", harness.Dir.Combine("other.exe"));
         DesktopDefinition desktop = harness.Service.Create("工作");
         harness.Settings.Save(harness.Settings.Current with { CurrentDesktopId = desktop.Id });
 
-        harness.Service.AddShortcut(desktop.Id, item.Id);
-        harness.Service.AddShortcut(desktop.Id, item.Id);
+        // ADR-18 §3：冻结签名为批量 AddShortcuts(string, IReadOnlyCollection<string>)。
+        harness.Service.AddShortcuts(desktop.Id, [first.Id]);
+        harness.Service.AddShortcuts(desktop.Id, [first.Id, second.Id, first.Id]);
 
         DesktopDefinition reloaded = harness.Service.GetDesktops().Single(d => d.Id == desktop.Id);
-        Assert.Equal([item.Id], reloaded.ShortcutIds);
+        Assert.Equal([first.Id, second.Id], reloaded.ShortcutIds);
 
         // 2.3 治理流：变更归属后若当前桌面受影响则立即同步一次。
         Assert.True(File.Exists(Path.Combine(desktop.Path, "App.lnk")));
+        Assert.True(File.Exists(Path.Combine(desktop.Path, "Other.lnk")));
     }
 
     [Fact]

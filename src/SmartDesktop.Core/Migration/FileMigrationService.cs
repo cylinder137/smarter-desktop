@@ -32,24 +32,26 @@ namespace SmartDesktop.Core.Migration;
 public sealed class FileMigrationService : IFileMigrationService
 {
     private readonly string _rootPath;
-    private readonly IKnownFolderService? _knownFolders;
+    private readonly IKnownFolderService _knownFolders;
     private readonly IElevationService? _elevation;
     private readonly IFileMoveBackend _backend;
 
     /// <summary>构造迁移服务。</summary>
     /// <param name="rootPath">仓库根目录；迁入目标为 <c>&lt;root&gt;\files</c>。</param>
     /// <param name="knownFolders">
-    /// 已知文件夹服务；用于判定某项是否位于公共桌面（决定是否需要提权）。为 <see langword="null"/> 时
-    /// 不产生任何提权项（用于不需要公共桌面治理的调用场景）。
+    /// 已知文件夹服务；<strong>必填</strong>——用于判定某项是否位于公共桌面（决定是否需要提权）。
+    /// 缺了它就无法区分"用户桌面项"与"公共桌面项"，公共桌面项会在执行期按普通文件移动、绕过提权
+    /// 与目标白名单校验（7.5 / ADR-15），因此不接受 <see langword="null"/>。
     /// </param>
     /// <param name="elevation">
     /// 提权服务；为 <see langword="null"/> 时，公共桌面项在执行期直接降级为"留在公共桌面"，
     /// 不发起提权（7.5 的批量 payload 需要它）。
     /// </param>
     /// <exception cref="ArgumentException"><paramref name="rootPath"/> 为空。</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="knownFolders"/> 为 <see langword="null"/>。</exception>
     public FileMigrationService(
         string rootPath,
-        IKnownFolderService? knownFolders = null,
+        IKnownFolderService knownFolders,
         IElevationService? elevation = null)
         : this(rootPath, knownFolders, elevation, PhysicalFileMoveBackend.Instance)
     {
@@ -57,18 +59,19 @@ public sealed class FileMigrationService : IFileMigrationService
 
     /// <summary>构造迁移服务并指定移动后端（测试用：用于模拟跨卷失败）。</summary>
     /// <param name="rootPath">仓库根目录。</param>
-    /// <param name="knownFolders">已知文件夹服务。</param>
+    /// <param name="knownFolders">已知文件夹服务（必填）。</param>
     /// <param name="elevation">提权服务。</param>
     /// <param name="backend">移动后端。</param>
     /// <exception cref="ArgumentException"><paramref name="rootPath"/> 为空。</exception>
-    /// <exception cref="ArgumentNullException"><paramref name="backend"/> 为 <see langword="null"/>。</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="knownFolders"/> 或 <paramref name="backend"/> 为 <see langword="null"/>。</exception>
     internal FileMigrationService(
         string rootPath,
-        IKnownFolderService? knownFolders,
+        IKnownFolderService knownFolders,
         IElevationService? elevation,
         IFileMoveBackend backend)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
+        ArgumentNullException.ThrowIfNull(knownFolders);
         ArgumentNullException.ThrowIfNull(backend);
 
         _rootPath = Path.GetFullPath(rootPath);
@@ -88,7 +91,14 @@ public sealed class FileMigrationService : IFileMigrationService
         string targetDirectory = RepositoryLayout.GetFilesDirectory(_rootPath);
         var resolver = new TargetPathResolver(targetDirectory);
         var items = new List<MigrationPlanItem>();
-        string? publicDesktop = TryGetPublicDesktopPath();
+
+        // 7.5 / ADR-15：读不到公共桌面路径时**绝不静默降级**。
+        // 否则公共桌面项会漏掉 RequiresElevation，在执行期按普通文件移动，绕过提权与目标白名单校验。
+        string? publicDesktop = TryGetPublicDesktopPath(out string? publicDesktopError);
+        if (publicDesktop is null)
+        {
+            EnsureRootsProvablyNotPublic(sourceRoots, publicDesktopError);
+        }
 
         foreach (string root in sourceRoots)
         {
@@ -431,7 +441,7 @@ public sealed class FileMigrationService : IFileMigrationService
             Kind = kind,
             SizeBytes = sizeBytes,
             LastWriteTimeUtc = lastWriteTimeUtc,
-            RequiresElevation = IsUnderPublicDesktop(entryPath, publicDesktop),
+            RequiresElevation = IsUnderDirectory(entryPath, publicDesktop),
             PlannedTargetPath = resolver.Resolve(name),
             Selected = true
         };
@@ -484,35 +494,81 @@ public sealed class FileMigrationService : IFileMigrationService
         return total;
     }
 
-    private string? TryGetPublicDesktopPath()
+    private string? TryGetPublicDesktopPath(out string? error)
     {
-        if (_knownFolders is null)
-        {
-            return null;
-        }
-
         try
         {
+            error = null;
             return Path.GetFullPath(_knownFolders.GetPublicDesktopPath());
         }
         catch (Exception ex)
         {
-            MigrationLog.Error("读取公共桌面路径失败，迁移计划将不包含提权项", ex);
+            error = ex.GetType().Name;
+            MigrationLog.Error("读取公共桌面路径失败", ex);
             return null;
         }
     }
 
-    private static bool IsUnderPublicDesktop(string path, string? publicDesktop)
+    private string? TryGetUserDesktopPath(out string? error)
     {
-        if (string.IsNullOrWhiteSpace(publicDesktop))
+        try
+        {
+            error = null;
+            return Path.GetFullPath(_knownFolders.GetDesktopPath());
+        }
+        catch (Exception ex)
+        {
+            error = ex.GetType().Name;
+            MigrationLog.Error("读取用户桌面路径失败", ex);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// 公共桌面路径不可读时的兜底校验（7.5 / ADR-15）：只放行<strong>能证明不在公共桌面内</strong>的源根
+    /// （即位于用户桌面之下），其余一律中止计划——绝不把公共桌面项当普通文件规划。
+    /// </summary>
+    /// <exception cref="InvalidOperationException">存在无法证明的源根，或连用户桌面路径也读不到。</exception>
+    private void EnsureRootsProvablyNotPublic(IReadOnlyList<string> sourceRoots, string? publicDesktopError)
+    {
+        string? userDesktop = TryGetUserDesktopPath(out string? userDesktopError);
+
+        if (userDesktop is null)
+        {
+            throw new InvalidOperationException(
+                $"无法读取公共桌面路径（{publicDesktopError}）与用户桌面路径（{userDesktopError}），已中止迁移计划：" +
+                "无法判断哪些项需要提权，按普通文件移动会绕过提权校验。请稍后重试。");
+        }
+
+        List<string> unprovable = sourceRoots
+            .Where(root => !string.IsNullOrWhiteSpace(root) && Directory.Exists(root))
+            .Select(Path.GetFullPath)
+            .Where(root => !IsUnderDirectory(root, userDesktop))
+            .ToList();
+
+        if (unprovable.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"无法读取公共桌面路径（{publicDesktopError}），已中止迁移计划：{string.Join("、", unprovable)} " +
+                "无法证明不在公共桌面内，按普通文件移动会绕过提权校验。请稍后重试，或只扫描用户桌面。");
+        }
+
+        MigrationLog.Warn($"公共桌面路径读取失败（{publicDesktopError}）；本次计划只含用户桌面下的项，无需提权。");
+    }
+
+    /// <summary>判断 <paramref name="path"/> 是否就是 <paramref name="directory"/> 或位于其之下。</summary>
+    private static bool IsUnderDirectory(string path, string? directory)
+    {
+        if (string.IsNullOrWhiteSpace(directory))
         {
             return false;
         }
 
-        string full = Path.GetFullPath(path);
-        string root = publicDesktop.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string full = Path.GetFullPath(path).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        string root = directory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
 
-        return full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(full, root, StringComparison.OrdinalIgnoreCase)
+            || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
 }
 

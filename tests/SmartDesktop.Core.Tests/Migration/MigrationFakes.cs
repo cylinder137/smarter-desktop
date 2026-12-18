@@ -31,11 +31,22 @@ internal sealed class FakeKnownFolderService : IKnownFolderService
     /// <summary>为真时，下一次 <see cref="TrySetDesktopPath"/> 失败（用于测试回滚）。</summary>
     internal bool FailNextSet { get; set; }
 
-    /// <inheritdoc/>
-    public string GetDesktopPath() => _desktopPath;
+    /// <summary>为真时，<see cref="GetPublicDesktopPath"/> 抛异常（模拟读取公共桌面路径失败）。</summary>
+    internal bool ThrowOnGetPublicDesktop { get; set; }
+
+    /// <summary>为真时，<see cref="GetDesktopPath"/> 抛异常（模拟读取用户桌面路径失败）。</summary>
+    internal bool ThrowOnGetDesktop { get; set; }
+
+    /// <summary>每次成功设置桌面路径**之前**触发的钩子（用于断言执行顺序）。</summary>
+    internal Action<string>? BeforeSetDesktopPath { get; set; }
 
     /// <inheritdoc/>
-    public string GetPublicDesktopPath() => _publicDesktopPath;
+    public string GetDesktopPath() =>
+        ThrowOnGetDesktop ? throw new IOException("模拟：读取用户桌面路径失败。") : _desktopPath;
+
+    /// <inheritdoc/>
+    public string GetPublicDesktopPath() =>
+        ThrowOnGetPublicDesktop ? throw new IOException("模拟：读取公共桌面路径失败。") : _publicDesktopPath;
 
     /// <inheritdoc/>
     public bool TrySetDesktopPath(string path, out string? error)
@@ -49,6 +60,7 @@ internal sealed class FakeKnownFolderService : IKnownFolderService
             return false;
         }
 
+        BeforeSetDesktopPath?.Invoke(path);
         LastSetPath = path;
         error = null;
         return true;

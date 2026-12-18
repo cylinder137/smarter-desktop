@@ -1,3 +1,4 @@
+using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Migration;
 using SmartDesktop.Core.Models;
 
@@ -26,6 +27,17 @@ public sealed class FileMigrationServiceTests
         return (root, files, desktop, publicDesktop);
     }
 
+    /// <summary>
+    /// 构造迁移服务。<see cref="IKnownFolderService"/> 是必填依赖（缺了它就无法区分公共桌面项，
+    /// 公共桌面项会在执行期按普通文件移动、绕过提权），因此测试一律注入假实现。
+    /// </summary>
+    private static FileMigrationService CreateService(
+        TempDirectory dir,
+        string root,
+        string desktop,
+        IElevationService? elevation = null) =>
+        new(root, new FakeKnownFolderService(desktop, dir.Combine("public-desktop")), elevation);
+
     [Fact]
     public void Plan_只收集非lnk项_url单列_默认全选()
     {
@@ -37,7 +49,7 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(Path.Combine(desktop, "应用.lnk"), "not-a-real-lnk");
         Directory.CreateDirectory(Path.Combine(desktop, "素材"));
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop, publicDesktop]);
 
         Assert.Equal(3, plan.Items.Count);
@@ -60,7 +72,7 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(Path.Combine(desktop, "报告.txt"), "a");
         File.WriteAllText(Path.Combine(dir.Combine("public-desktop"), "报告.txt"), "b");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop, dir.Combine("public-desktop")]);
 
         var targets = plan.Items.Select(i => Path.GetFileName(i.PlannedTargetPath)).ToList();
@@ -79,13 +91,73 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(Path.Combine(desktop, "私人.txt"), "a");
         File.WriteAllText(Path.Combine(publicDesktop, "公共.txt"), "b");
 
-        var knownFolders = new FakeKnownFolderService(desktop, publicDesktop);
-        var service = new FileMigrationService(root, knownFolders);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop, publicDesktop]);
 
         Assert.False(plan.Items.Single(i => i.Name == "私人.txt").RequiresElevation);
         Assert.True(plan.Items.Single(i => i.Name == "公共.txt").RequiresElevation);
         Assert.True(plan.RequiresElevation);
+    }
+
+    [Fact]
+    public void Plan_公共桌面路径读取失败_含无法证明的源根时中止计划()
+    {
+        using var dir = new TempDirectory();
+        (string root, _, string desktop, string publicDesktop) = CreateLayout(dir);
+
+        File.WriteAllText(Path.Combine(desktop, "私人.txt"), "a");
+        File.WriteAllText(Path.Combine(publicDesktop, "公共.txt"), "b");
+
+        var knownFolders = new FakeKnownFolderService(desktop, publicDesktop) { ThrowOnGetPublicDesktop = true };
+        var service = new FileMigrationService(root, knownFolders);
+
+        // 7.5 / ADR-15：读不到公共桌面路径时不能静默降级为普通移动，必须中止计划。
+        InvalidOperationException ex = Assert.Throws<InvalidOperationException>(
+            () => service.Plan([desktop, publicDesktop]));
+
+        Assert.Contains("已中止迁移计划", ex.Message);
+        Assert.Contains("公共桌面", ex.Message);
+
+        // 计划阶段是只读的：一个文件都不许动。
+        Assert.True(File.Exists(Path.Combine(desktop, "私人.txt")));
+        Assert.True(File.Exists(Path.Combine(publicDesktop, "公共.txt")));
+    }
+
+    [Fact]
+    public void Plan_公共桌面路径读取失败_只扫用户桌面时照常计划()
+    {
+        using var dir = new TempDirectory();
+        (string root, _, string desktop, string publicDesktop) = CreateLayout(dir);
+
+        File.WriteAllText(Path.Combine(desktop, "私人.txt"), "a");
+
+        var knownFolders = new FakeKnownFolderService(desktop, publicDesktop) { ThrowOnGetPublicDesktop = true };
+        var service = new FileMigrationService(root, knownFolders);
+
+        // 源根能证明在用户桌面之下 → 不涉及公共桌面，不需要提权，计划照常生成。
+        MigrationPlan plan = service.Plan([desktop]);
+
+        Assert.Single(plan.Items);
+        Assert.False(plan.Items[0].RequiresElevation);
+        Assert.False(plan.RequiresElevation);
+    }
+
+    [Fact]
+    public void Plan_两个桌面路径都读不到_中止计划()
+    {
+        using var dir = new TempDirectory();
+        (string root, _, string desktop, string publicDesktop) = CreateLayout(dir);
+
+        File.WriteAllText(Path.Combine(desktop, "私人.txt"), "a");
+
+        var knownFolders = new FakeKnownFolderService(desktop, publicDesktop)
+        {
+            ThrowOnGetPublicDesktop = true,
+            ThrowOnGetDesktop = true
+        };
+        var service = new FileMigrationService(root, knownFolders);
+
+        Assert.Throws<InvalidOperationException>(() => service.Plan([desktop]));
     }
 
     [Fact]
@@ -97,7 +169,7 @@ public sealed class FileMigrationServiceTests
         string source = Path.Combine(desktop, "保留.txt");
         File.WriteAllText(source, "a");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop]);
         plan.Items[0].Selected = false;
 
@@ -117,7 +189,7 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(Path.Combine(files, "报告.txt"), "existing");
         File.WriteAllText(Path.Combine(desktop, "报告.txt"), "new");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop]);
         MigrationResult result = service.Execute(plan, useRecycleBin: false);
 
@@ -140,7 +212,7 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(succeeding, "small");
 
         var backend = new FakeCrossVolumeBackend { FailMidway = true, FailOnlyForFileName = "大文件.bin" };
-        var service = new FileMigrationService(root, knownFolders: null, elevation: null, backend);
+        var service = new FileMigrationService(root, new FakeKnownFolderService(desktop, dir.Combine("public-desktop")), elevation: null, backend);
         MigrationPlan plan = service.Plan([desktop]);
 
         MigrationResult result = service.Execute(plan, useRecycleBin: false);
@@ -176,7 +248,7 @@ public sealed class FileMigrationServiceTests
         File.WriteAllText(locked, "locked");
         File.WriteAllText(normal, "normal");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop]);
 
         MigrationResult result;
@@ -289,7 +361,7 @@ public sealed class FileMigrationServiceTests
         string source = Path.Combine(desktop, "报告.txt");
         File.WriteAllText(source, "a");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop]);
         service.Execute(plan, useRecycleBin: false);
 
@@ -312,7 +384,7 @@ public sealed class FileMigrationServiceTests
         string source = Path.Combine(desktop, "报告.txt");
         File.WriteAllText(source, "a");
 
-        var service = new FileMigrationService(root);
+        var service = CreateService(dir, root, desktop);
         MigrationPlan plan = service.Plan([desktop]);
         service.Execute(plan, useRecycleBin: false);
 
