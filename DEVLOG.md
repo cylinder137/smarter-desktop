@@ -62,49 +62,6 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
-<<<<<<< HEAD
-### [DOC] B 轨验收后续:ADR-14 本地状态指针、ADR-15 提权 payload 目标白名单、9.6 共享工作区提交纪律
-
-- **提交**:与本条记录同一提交
-- **分支**:`feature/DOC-wave3`(自 `2ae62e7` 切出,独立 worktree 提交,不影响共享目录)
-- **改动原因**:
-  1. B 轨交付验收时提出五个待拍板项,经评估拆为两条 ADR + 一条归属分配 + 两条接线约定。
-  2. **流程事故**:9.5 节(测试代码归属)在共享工作区"消失"。根因是各轨在**共享目录**里切分支 / reset,C 轨的一次 `reset --hard` 把基于 `06b723d` 的 DESIGN.md 与 DEVLOG.md 冲回了旧版本;该提交(`2ae62e7`)本身未丢失,仍挂在 `feature/E-ui` 与 `feature/B-shell` 上,已恢复。
-  3. 为杜绝同类事故,新增 9.6 共享工作区提交纪律。
-- **改动内容**:
-  - 新增 ADR-014:本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` + `systemDefaultDesktopPath` 字段(R-01 与"恢复系统默认桌面"语义)
-  - 新增 ADR-015:提权 payload 增加 `targetDirectory` 与 `moveToFile`;目标白名单来自本地状态指针而非 payload
-  - 0.3 台账登记 ADR-14 / ADR-15
-  - 3.4 schema 示例补 `systemDefaultDesktopPath`,并重写 `originalDesktopPath` 语义、补本地状态指针说明
-  - 7.5 补 payload 的 op 取值与目标白名单规则
-  - 9.1 轨道表:B 轨增列 `Core/Diagnostics/**`;新增 **A2 追加波次** 行
-  - 恢复并保留 9.5 节(测试代码归属),A 轨行恢复"测试项目共享,写入边界见 9.5"标注
-  - 新增 9.6 共享工作区提交纪律
-- **涉及文件**:
-  | 文件 | 行号 | 改动 |
-  | --- | --- | --- |
-  | `DESIGN.md` | L54-L55 | 0.3 台账新增 ADR-14 / ADR-15 两行 |
-  | `DESIGN.md` | L264 | 3.4 schema 示例新增 `systemDefaultDesktopPath` |
-  | `DESIGN.md` | L279-L281 | 3.4 重写 `originalDesktopPath` 语义、新增 `systemDefaultDesktopPath` 与本地状态指针两条 |
-  | `DESIGN.md` | L636-L637 | 7.5 新增 op 取值说明与目标白名单规则 |
-  | `DESIGN.md` | L880 | 9.1 轨道表新增 A2 追加波次行 |
-  | `DESIGN.md` | L879 | 9.1 A 轨行恢复"测试项目共享,写入边界见 9.5"标注 |
-  | `DESIGN.md` | L912-L928 | 恢复 9.5 节(测试代码归属) |
-  | `DESIGN.md` | L931-L947 | 新增 9.6 共享工作区提交纪律 |
-  | `docs/adr/ADR-014-local-state-pointer.md` | 新增,共 62 行 | 本地状态指针与系统默认桌面路径 |
-  | `docs/adr/ADR-015-elevation-payload-target.md` | 新增,共 60 行 | 提权 payload 目标目录与目标白名单 |
-  | `DEVLOG.md` | 本条 | 本条记录 |
-- **回滚方式**:`git revert <本次提交>`;或按上表行号逐处还原;两份 ADR 文件可删除。9.5 节的恢复若需回退,注意 `2ae62e7` 中仍保有原始版本。
-- **验证**:
-  - 全文检索确认 ADR-14 / ADR-15 在 0.3 台账、正文对应章节与 `docs/adr/` 三处一致
-  - 9.1 表格中 `Core/Diagnostics/**` 归 B 轨、`Core/Composition/**` 归 A2、测试目录归属见 9.5、无重复归属
-  - 本次仅改文档与 ADR,未触碰 `src/` 与 `tests/` 任何代码;B 轨交付 `767d24d` 的 109 项测试在纯净 worktree 复跑仍全绿
-
----
-
-
-
-=======
 ### [B] Shell 互操作层:KnownFolder 读写 / 两级刷新 / 自启 / 提权子进程 / 健康检查
 
 - **提交**:与本条记录同一提交
@@ -166,7 +123,48 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ---
 
->>>>>>> feature/B-shell
+
+### [DOC] B 轨验收后续:ADR-14 本地状态指针、ADR-15 提权 payload 目标白名单、9.6 共享工作区提交纪律
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/DOC-wave3`(自 `2ae62e7` 切出,独立 worktree 提交,不影响共享目录)
+- **改动原因**:
+  1. B 轨交付验收时提出五个待拍板项,经评估拆为两条 ADR + 一条归属分配 + 两条接线约定。
+  2. **流程事故**:9.5 节(测试代码归属)在共享工作区"消失"。根因是各轨在**共享目录**里切分支 / reset,C 轨的一次 `reset --hard` 把基于 `06b723d` 的 DESIGN.md 与 DEVLOG.md 冲回了旧版本;该提交(`2ae62e7`)本身未丢失,仍挂在 `feature/E-ui` 与 `feature/B-shell` 上,已恢复。
+  3. 为杜绝同类事故,新增 9.6 共享工作区提交纪律。
+- **改动内容**:
+  - 新增 ADR-014:本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` + `systemDefaultDesktopPath` 字段(R-01 与"恢复系统默认桌面"语义)
+  - 新增 ADR-015:提权 payload 增加 `targetDirectory` 与 `moveToFile`;目标白名单来自本地状态指针而非 payload
+  - 0.3 台账登记 ADR-14 / ADR-15
+  - 3.4 schema 示例补 `systemDefaultDesktopPath`,并重写 `originalDesktopPath` 语义、补本地状态指针说明
+  - 7.5 补 payload 的 op 取值与目标白名单规则
+  - 9.1 轨道表:B 轨增列 `Core/Diagnostics/**`;新增 **A2 追加波次** 行
+  - 恢复并保留 9.5 节(测试代码归属),A 轨行恢复"测试项目共享,写入边界见 9.5"标注
+  - 新增 9.6 共享工作区提交纪律
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L54-L55 | 0.3 台账新增 ADR-14 / ADR-15 两行 |
+  | `DESIGN.md` | L264 | 3.4 schema 示例新增 `systemDefaultDesktopPath` |
+  | `DESIGN.md` | L279-L281 | 3.4 重写 `originalDesktopPath` 语义、新增 `systemDefaultDesktopPath` 与本地状态指针两条 |
+  | `DESIGN.md` | L636-L637 | 7.5 新增 op 取值说明与目标白名单规则 |
+  | `DESIGN.md` | L880 | 9.1 轨道表新增 A2 追加波次行 |
+  | `DESIGN.md` | L879 | 9.1 A 轨行恢复"测试项目共享,写入边界见 9.5"标注 |
+  | `DESIGN.md` | L912-L928 | 恢复 9.5 节(测试代码归属) |
+  | `DESIGN.md` | L931-L947 | 新增 9.6 共享工作区提交纪律 |
+  | `docs/adr/ADR-014-local-state-pointer.md` | 新增,共 62 行 | 本地状态指针与系统默认桌面路径 |
+  | `docs/adr/ADR-015-elevation-payload-target.md` | 新增,共 60 行 | 提权 payload 目标目录与目标白名单 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号逐处还原;两份 ADR 文件可删除。9.5 节的恢复若需回退,注意 `2ae62e7` 中仍保有原始版本。
+- **验证**:
+  - 全文检索确认 ADR-14 / ADR-15 在 0.3 台账、正文对应章节与 `docs/adr/` 三处一致
+  - 9.1 表格中 `Core/Diagnostics/**` 归 B 轨、`Core/Composition/**` 归 A2、测试目录归属见 9.5、无重复归属
+  - 本次仅改文档与 ADR,未触碰 `src/` 与 `tests/` 任何代码;B 轨交付 `767d24d` 的 109 项测试在纯净 worktree 复跑仍全绿
+
+---
+
+
+
 ### [DOC] 补齐测试代码归属(9.5):单一测试项目 + 按轨道子目录
 
 - **提交**:与本条记录同一提交
