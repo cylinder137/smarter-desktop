@@ -85,6 +85,46 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 ---
 
 
+
+### [C] 扫描同步:IShortcutParser / IShortcutScanner / ILibraryService + DesktopLinkSynchronizer
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C-sync`(自 `8125b4a` 切出)
+- **改动原因**:Wave 2 的 C 轨任务,实现 A 轨已冻结的三个接口 `IShortcutParser` / `IShortcutScanner` / `ILibraryService`,对应 DESIGN.md 7.3.1(.lnk 解析 + 7 步目标规范化)、7.3.2(四类可达性,绝不执行目标程序)、7.2.2(桌面←清单幂等同步)、7.2.3(links←扫描源去重取最新)、7.2.4(removed 只标记不删文件)、7.2.5(进链接库页轻量对账)、5.7(更新链接库 + 全量核验 + 报告)、3.2(id 由 `LinkId.FromNormalizedTarget` 生成)。
+- **改动内容**:
+  1. **Native 互操作(7.3.1)**:`ShellLinkInterop` 用 `ComImport` 显式声明 `IShellLinkW` + `IPersistFile`(vtable 顺序完整);.NET Core 下不用 `new ShellLinkCoClass`(CS0030),改为 `Type.GetTypeFromCLSID(CLSID_ShellLink)` + `Activator.CreateInstance` 后强转。
+  2. **解析与规范化(7.3.1)**:`ShortcutParser.Parse` 读目标 / 参数 / 工作目录 / 描述 / 图标 / 是否目录;`NormalizeTarget` 执行 7 步:空值判定 → 展开环境变量 → `shell:` 前缀映射到 `SpecialFolder` → 相对路径(工作目录优先、否则 .lnk 所在目录)→ 统一分隔符并去尾部反斜杠(裸盘符 `X:` 补 `\`)→ 转小写 → UNC 去尾部空格;`Check` 四类判定:无目标 → `NoTarget`、UNC(非 `\\?\`)→ `UncheckedNetwork`、目录 / 文件存在 → `Reachable` / `Broken`。
+  3. **扫描(7.2.3)**:`ShortcutScanner.Scan` 顶层枚举 `.lnk` / `.url`,按名称排序,`.lnk` 走 parser(解析失败给空 `ShortcutInfo`),`.url` 标记 `Kind=Url`。
+  4. **链接库(5.7 / 7.2.x)**:`LibraryService` 实现 Upsert 去重(id 由 `LinkId.FromNormalizedTarget`)、同名不同目标追加父目录名、两阶段取最新(比 `LastWriteTimeUtc`)、removed 跳过回填、`UpdateLibrary` 输出 `LinkUpdateReport`(新增 / 更新 / 移除 / 失效计数)、`AuditReachability` 全量核验 links 副本并标记 `isBroken`;`DesktopLinkSynchronizer.Synchronize` 两遍幂等算法(先覆盖 / 删除、后补齐),普通文件不动。
+- **涉及文件**:
+
+  实现(新增,`src/SmartDesktop.Core/`,共 856 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `Shortcuts/Native/ShellLinkInterop.cs` | 新增,共 74 行 | `IShellLinkW` / `IPersistFile` / GUID 常量 |
+  | `Shortcuts/ShortcutParser.cs` | 新增,共 194 行 | 7.3.1 解析 + 7 步规范化 + 7.3.2 四类可达性 |
+  | `Sync/ShortcutScanner.cs` | 新增,共 79 行 | 扫描 .lnk / .url |
+  | `Sync/DesktopLinkSynchronizer.cs` | 新增,共 125 行 | 7.2.2 幂等同步 |
+  | `Sync/LibraryService.cs` | 新增,共 384 行 | 5.7 / 7.2.x 链接库 |
+
+  测试(新增,`tests/SmartDesktop.Core.Tests/`,共 513 行,命名空间 `SmartDesktop.Core.Tests.Shortcuts` / `.Sync`):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `Shortcuts/LnkFixture.cs` | 新增,共 49 行 | WScript.Shell 造 .lnk 夹具 |
+  | `Shortcuts/ShortcutParserTests.cs` | 新增,共 148 行 | 规范化 9 + 可达性 5 + 解析 2 |
+  | `Sync/ShortcutScannerTests.cs` | 新增,共 65 行 | 扫描 5 |
+  | `Sync/DesktopLinkSynchronizerTests.cs` | 新增,共 90 行 | 同步 4 |
+  | `Sync/LibraryServiceTests.cs` | 新增,共 161 行 | 库 7(九类场景) |
+
+- **回滚方式**:`git revert <本次提交>`;或删除 `src/SmartDesktop.Core/Shortcuts/`、`src/SmartDesktop.Core/Sync/`、`tests/SmartDesktop.Core.Tests/Shortcuts/`、`tests/SmartDesktop.Core.Tests/Sync/` 四个目录。本提交不含任何运行时状态改动(不启动目标程序、不删桌面文件)。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **141 通过 / 0 失败**(A 66 + B 43 + C 32)。
+  - 单测覆盖验收九类:同名不同目标、失效目标、UNC、`shell:` 路径、环境变量、相对路径、大小写、尾空格、removed 不回填。
+
+---
+
 ### [B] Shell 互操作层:KnownFolder 读写 / 两级刷新 / 自启 / 提权子进程 / 健康检查
 
 - **提交**:与本条记录同一提交
