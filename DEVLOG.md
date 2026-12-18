@@ -62,6 +62,7 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+<<<<<<< HEAD
 ### [DOC] B 轨验收后续:ADR-14 本地状态指针、ADR-15 提权 payload 目标白名单、9.6 共享工作区提交纪律
 
 - **提交**:与本条记录同一提交
@@ -103,6 +104,69 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 
 
+=======
+### [B] Shell 互操作层:KnownFolder 读写 / 两级刷新 / 自启 / 提权子进程 / 健康检查
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`(基于 `2ae62e7`,即含 9.5 测试归属修订的最新文档状态)
+- **改动原因**:Wave 2 的 B 轨任务(9.1)要求实现 `IKnownFolderService` / `IShellRefreshService` / `IStartupService` / `IElevationService` / `IHealthService` 五个已冻结接口,对应 DESIGN.md 7.1(KnownFolder 读写与四级兜底)、5.4(两级刷新,明确不重启 explorer.exe)、5.1(开机自启 `.lnk` + `--tray`)、7.5(UAC 提权子进程与 payload 校验)、5.5(健康检查与回退)、8.5(互操作约定)。本条记录**仅覆盖 B 轨的 `Core/Shell/**` 与 `tests/SmartDesktop.Core.Tests/Shell/**`**;同期 C / E 轨在各自目录并行开发,不在本条范围内。
+- **改动内容**:
+  1. **Native 层**(8.5):`ShellConstants` 集中全部常量(含附录 A 的 8 个刷新常量,取值未改);`KnownFolderIds` 给出 FOLDERID_Desktop / PublicDesktop / Startup;`ShellNativeMethods` 用 `LibraryImport` 声明 `SHGetKnownFolderPath` / `SHSetKnownFolderPath` / `SHChangeNotify` / `SendMessageTimeoutW` / `FindWindowW` / `FindWindowExW` / `EnumWindows` / `PostMessageW` / `CoInitializeEx` / `CoCreateInstance` / `CoTaskMemFree`;`ShellLinkInterop` 用 `ComImport` 显式声明 `IShellLinkW` + `IPersistFile` + `WIN32_FIND_DATAW`(vtable 顺序完整保留占位成员)并提供 `ComApartment` 套间守卫;`ShellHResult` 统一 `hr < 0` 判失败。每个 class 顶部注明 MSDN 链接与最小支持版本。
+  2. **KnownFolder(7.1)**:`GetDesktopPath` / `GetPublicDesktopPath` 走 `SHGetKnownFolderPath`,失败时依次降级注册表 → `Environment.SpecialFolder`;`TrySetDesktopPath` 先校验"绝对路径 + 目录存在"(7.1.2),再按 7.1.4 四级兜底:官方 API → **重试一次** → 写注册表(`User Shell Folders\Desktop` REG_EXPAND_SZ + `Shell Folders\Desktop` REG_SZ,第二个键失败时回滚第一个键)→ 广播 `WM_SETTINGCHANGE("ShellState")` → 全部失败则报错且**不改状态**;每次 API 调用成功后读回校验。
+  3. **两级刷新(5.4)**:`ShellNotifier` 封装 `SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST)`、逐项 `SHCNE_UPDATEITEM + SHCNF_PATHW`,以及 `SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, "ShellState", SMTO_ABORTIFHUNG, 2000ms)`;`ForceRefresh` 兜底找到 `SHELLDLL_DefView`(先 `Progman` 后枚举 `WorkerW`)投递 F5。**全程不重启 explorer.exe**。
+  4. **开机自启(5.1)**:`StartupService` 在 `FOLDERID_Startup` 下用 `IShellLinkW` + `IPersistFile` 写 `SmartDesktop.lnk`,参数 `--tray`;`IsEnabled` 额外比对目标是否为当前 exe(程序被移动后视为未启用)。
+  5. **提权(7.5)**:`ElevationService`(父)以 `Verb = "runas"` 启动 `Environment.ProcessPath` + `--elevated-apply <payload>`,启动前删除旧 result,`WaitForExitAsync` 后轮询读取 result;UAC 被拒(`ERROR_CANCELLED 1223`)返回 `IsCancelled`。`ElevatedApplyRunner`(子)逐项执行并写 `payloadPath + ".result"`(临时文件 + 原子改名,UTF-8 无 BOM + LF);**安全边界**由 `PublicDesktopPathGuard` 统一收口:必须是绝对路径、无通配符、无备用数据流、规范化后严格位于公共桌面内(不能是目录本身)、路径链上无重解析点、v1 只处理文件;未知 `op` 一律拒绝。
+  6. **健康检查(5.5)**:`HealthService.Check()` 只读,`DriveInfo.IsReady` 整体 try/catch(USB / 未挂载卷会抛异常),UNC 根目录降级为目录存在性判定;`TryRestoreOriginalDesktop` 写意图日志后调用 KnownFolder + 刷新。`SettingsUnreadable` 通过具体类型 `SettingsStore.LoadStatus` 读取(冻结接口不暴露加载状态)。
+  7. **日志(7.7)**:`ShellLog` 落 `%LOCALAPPDATA%\SmartDesktop\logs\yyyy-MM-dd.log`,只记路径不记文件内容;**所有破坏性操作(改桌面路径、写注册表、删自启 .lnk、删公共桌面项、删旧 result)先 `Intent` 落盘再执行**。
+  8. **单测(9.5)**:`tests/SmartDesktop.Core.Tests/Shell/` 下三个文件,覆盖路径白名单 12 个边界、子进程参数校验与文件协议、健康检查与回退(全部走假实现,**不触碰真实系统桌面**)。
+- **涉及文件**:
+
+  实现(新增,`src/SmartDesktop.Core/Shell/`,共 2491 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `Native/ShellConstants.cs` | 新增,共 170 行 | 全部 Win32 / Shell / COM 常量 |
+  | `Native/KnownFolderIds.cs` | 新增,共 20 行 | FOLDERID_Desktop / PublicDesktop / Startup |
+  | `Native/ShellNativeMethods.cs` | 新增,共 134 行 | `LibraryImport` P/Invoke 声明 |
+  | `Native/ShellLinkInterop.cs` | 新增,共 318 行 | `IShellLinkW` / `IPersistFile` / `WIN32_FIND_DATAW` / `ComApartment` |
+  | `Native/ShellHResult.cs` | 新增,共 36 行 | HRESULT 判定与技术描述 |
+  | `ShellNotifier.cs` | 新增,共 88 行 | SHChangeNotify + WM_SETTINGCHANGE 广播 |
+  | `ShellLog.cs` | 新增,共 88 行 | 7.7 文件日志 |
+  | `KnownFolderService.cs` | 新增,共 337 行 | 7.1 读写 + 7.1.4 四级兜底 |
+  | `ShellRefreshService.cs` | 新增,共 135 行 | 5.4 两级刷新 + 兜底 F5 |
+  | `StartupService.cs` | 新增,共 233 行 | 5.1 自启 .lnk |
+  | `PublicDesktopPathGuard.cs` | 新增,共 160 行 | 7.5 路径白名单 |
+  | `ElevationResultDocument.cs` | 新增,共 41 行 | result 文件格式 |
+  | `ElevatedApplyRunner.cs` | 新增,共 265 行 | 7.5 提权子进程入口 |
+  | `ElevationService.cs` | 新增,共 216 行 | 7.5 父进程侧 |
+  | `HealthService.cs` | 新增,共 250 行 | 5.5 健康检查与回退 |
+
+  测试(新增,`tests/SmartDesktop.Core.Tests/Shell/`,共 651 行,命名空间 `SmartDesktop.Core.Tests.Shell`):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `PublicDesktopPathGuardTests.cs` | 新增,共 204 行 | 白名单 12 个边界用例 |
+  | `ElevatedApplyRunnerTests.cs` | 新增,共 195 行 | 参数形状、result 协议、拒绝路径 |
+  | `HealthServiceTests.cs` | 新增,共 252 行 | 检查与回退(假实现) |
+
+  修改已有文件:
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/SmartDesktop.Core.csproj` | L9-L14 | 新增 `AllowUnsafeBlocks`(8.5 的 `LibraryImport` 生成代码含 unsafe 块) |
+  | `src/SmartDesktop.Core/SmartDesktop.Core.csproj` | L22-L29 | 新增 `InternalsVisibleTo(SmartDesktop.Core.Tests)`(9.5:测试内部安全边界) |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+
+- **回滚方式**:`git revert <本次提交>`;或删除 `src/SmartDesktop.Core/Shell/`、`tests/SmartDesktop.Core.Tests/Shell/` 两个目录,并还原 `SmartDesktop.Core.csproj` 的 L9-L14 与 L22-L29。本提交不含任何运行时状态改动(未改用户桌面路径、未写注册表、未删公共桌面文件)。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **109 通过 / 0 失败**(A 轨 66 + B 轨 43)。
+  - 真机只读探针(仓库外临时控制台项目,不提交):`GetDesktopPath` / `GetPublicDesktopPath` 返回真实路径且目录存在;`TrySetDesktopPath` 对不存在目录与相对路径均拒绝且桌面路径未变;`ForceRefresh` 找到桌面列表窗口并返回 true;健康检查在"已初始化 / 未初始化 / 盘符不存在"三种场景下问题项正确;提权子进程对**公共桌面外路径、`..` 穿越、未知 op、公共桌面目录本身、不存在文件、空路径、通配符**七类 payload 全部拒绝,受害文件与 `System32\drivers\etc\hosts` 均未被删除 —— 全部 PASS。
+  - 单测发现并修复一处缺陷:payload 位于 `.smartsd` 时子进程仍会往数据目录写 result 文件;现改为**直接返回且不写任何文件**。
+  - **未验证(需用户真机确认)**:切桌面后图标立即刷新、提权子进程真实删除公共桌面项 —— 二者都会改动真实系统状态并需要 UAC 交互,未擅自执行。
+
+---
+
+>>>>>>> feature/B-shell
 ### [DOC] 补齐测试代码归属(9.5):单一测试项目 + 按轨道子目录
 
 - **提交**:与本条记录同一提交
