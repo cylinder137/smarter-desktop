@@ -1,8 +1,7 @@
-using System.Runtime.InteropServices;
 using System.Text;
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Models;
-using SmartDesktop.Core.Shortcuts.Native;
+using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shortcuts;
 
@@ -57,11 +56,18 @@ public sealed class ShortcutParser : IShortcutParser
             throw new FileNotFoundException("快捷方式文件不存在。", fullPath);
         }
 
-        IShellLinkW link = CreateShellLink();
-        IPersistFile persist = (IPersistFile)link;
-        persist.Load(fullPath, ShellLinkConstants.StgmRead);
+        // ADR-16：COM 声明统一取自 Core/Native，HRESULT 一律显式判负，不依赖运行时隐式异常转换。
+        using var apartment = new ShellLinkInterop.ComApartment();
+        ShellLinkInterop.IShellLinkW link = ShellLinkInterop.CreateShellLink();
+        var persist = (ShellLinkInterop.IPersistFile)link;
 
-        string target = ReadString((sb, cch) => link.GetPath(sb, cch, IntPtr.Zero, ShellLinkConstants.SlgpRawPath));
+        int loadHr = persist.Load(fullPath, ShellConstants.StgmRead);
+        if (ShellHResult.Failed(loadHr))
+        {
+            throw new InvalidOperationException($"无法读取快捷方式文件：{ShellHResult.Describe(loadHr)}");
+        }
+
+        string target = ReadString((sb, cch) => link.GetPath(sb, cch, 0, ShellConstants.SlgpRawPath));
         string arguments = ReadString((sb, cch) => link.GetArguments(sb, cch));
         string workingDirectory = ReadString((sb, cch) => link.GetWorkingDirectory(sb, cch));
         string description = ReadString((sb, cch) => link.GetDescription(sb, cch));
@@ -203,28 +209,27 @@ public sealed class ShortcutParser : IShortcutParser
         path.StartsWith(@"\\", StringComparison.Ordinal)
         && !path.StartsWith(@"\\?\", StringComparison.Ordinal);
 
-    private static IShellLinkW CreateShellLink()
-    {
-        Type? type = Type.GetTypeFromCLSID(ShellLinkIds.ClsidShellLink);
-        if (type is null)
-        {
-            throw new InvalidOperationException("无法获取 ShellLink COM 类型（CLSID_ShellLink）。");
-        }
-
-        return (IShellLinkW)Activator.CreateInstance(type)!;
-    }
-
-    private static string ReadString(Action<StringBuilder, int> read)
+    private static string ReadString(Func<StringBuilder, int, int> read)
     {
         var builder = new StringBuilder(DefaultBufferCapacity);
-        read(builder, DefaultBufferCapacity);
+        int hr = read(builder, DefaultBufferCapacity);
+        if (ShellHResult.Failed(hr))
+        {
+            throw new InvalidOperationException($"读取快捷方式属性失败：{ShellHResult.Describe(hr)}");
+        }
+
         return builder.ToString();
     }
 
-    private static void ReadIconLocation(IShellLinkW link, out string path, out int index)
+    private static void ReadIconLocation(ShellLinkInterop.IShellLinkW link, out string path, out int index)
     {
         var builder = new StringBuilder(DefaultBufferCapacity);
-        link.GetIconLocation(builder, DefaultBufferCapacity, out index);
+        int hr = link.GetIconLocation(builder, DefaultBufferCapacity, out index);
+        if (ShellHResult.Failed(hr))
+        {
+            throw new InvalidOperationException($"读取快捷方式图标失败：{ShellHResult.Describe(hr)}");
+        }
+
         path = builder.ToString();
     }
 }

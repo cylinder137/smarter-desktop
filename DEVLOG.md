@@ -62,6 +62,40 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [C] C2:删除 C 轨重复 COM 声明,改用 Core/Native 唯一声明(ADR-16)
+
+> **本条由 B 轨代做,分支 `feature/C2-native` 为草案,未经 C 轨确认前不推进 `main`。**
+> 文件归属仍是 C 轨(`Core/Shortcuts/**`),B 轨只做可行性验证与草案,最终由 C 轨/验收方决定是否采纳。
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C2-native`(基线 `feature/B-native` = `b07bebb`)
+- **改动原因**:ADR-16 决策 2 —— 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`,
+  改用 `Core/Native` 中的唯一声明,消除同一程序集内两份漂移的 `IShellLinkW` / `IPersistFile`
+  (C 轨那份方法返回 `void`,COM 失败以异常冒出,调用方无法显式判 HRESULT)。
+  完成后 DESIGN.md 8.5「同一程序集内不得出现第二份同名 COM 接口声明」才真正满足。
+- **改动内容**:
+  1. 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`(含 `ShellLinkIds`、`ShellLinkConstants` 与两份接口声明)。
+  2. `ShortcutParser` 改用 `ShellLinkInterop.CreateShellLink()` + `ComApartment`(不再自行
+     `Type.GetTypeFromCLSID` + `Activator.CreateInstance`),常量改取 `ShellConstants.StgmRead` / `SlgpRawPath`。
+  3. `IPersistFile.Load`、`GetPath` / `GetArguments` / `GetWorkingDirectory` / `GetDescription` /
+     `GetIconLocation` **全部显式判 HRESULT**,失败抛面向用户的中文 `InvalidOperationException`
+     (8.5:技术细节只写日志/异常内嵌 HRESULT 描述)。行为变化:损坏或非标准 .lnk 由「不可预期的
+     `COMException`」变为「可判定的失败」,`ReadString` 签名由 `Action` 改为 `Func<..., int>`。
+  4. `GetPath` 第三参数由 `IntPtr.Zero` 改为 `0`(对齐 `Core/Native` 的 `nint pfd` 签名)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shortcuts/Native/ShellLinkInterop.cs` | 全文 104 行 | 删除 |
+  | `src/SmartDesktop.Core/Shortcuts/ShortcutParser.cs` | L1-L4 | `using` 改 `SmartDesktop.Core.Native`,去掉不再需要的 `System.Runtime.InteropServices` |
+  | 同上 | L60-L67 | 改用 `ComApartment` + `CreateShellLink()`,`Load` 显式判 HRESULT |
+  | 同上 | L212-L221 | `ReadString` 改 `Func<StringBuilder,int,int>` 并判 HRESULT |
+  | 同上 | L224-L233 | `ReadIconLocation` 判 HRESULT |
+  | 同上 | 原 L206-L215 | 删除私有 `CreateShellLink()` |
+- **回滚方式**:`git revert <本提交>`,或直接丢弃分支 `feature/C2-native`。不涉及任何已冻结接口。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **146 全绿**(C 轨 `ShortcutParserTests` /
+  `ShortcutScannerTests` / `DesktopLinkSynchronizerTests` 均通过 —— 测试用 `LnkFixture`(WScript.Shell)
+  造 .lnk,不依赖被删除的声明)。程序集内 `IShellLinkW` / `IPersistFile` 声明各只剩 1 处。
+
 ### [B] B2:原生互操作层收敛到 Core/Native(ADR-16)
 
 - **提交**:与本条记录同一提交
