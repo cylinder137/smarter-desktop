@@ -4,7 +4,8 @@ using System.Text;
 using System.Text.Json;
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Models;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Diagnostics;
+using SmartDesktop.Core.Native;
 using SmartDesktop.Core.Storage;
 
 namespace SmartDesktop.Core.Shell;
@@ -65,7 +66,7 @@ public sealed class ElevationService : IElevationService
         string resultPath = ElevatedApplyRunner.GetResultPath(payloadPath);
 
         // 7.7：删除上一次遗留的 result 属于破坏性操作，先写日志再执行。
-        ShellLog.Intent("RunElevated", $"exe={executable} payload={payloadPath} result={resultPath}");
+        AppLog.Intent(AppLogCategories.Shell, "RunElevated", $"exe={executable} payload={payloadPath} result={resultPath}");
 
         try
         {
@@ -76,7 +77,7 @@ public sealed class ElevationService : IElevationService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("清理旧 result 文件失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "清理旧 result 文件失败", ex);
             return Failure(payloadPath, startedAt, "无法清理上一次的提权结果文件，未发起提权。");
         }
 
@@ -97,7 +98,7 @@ public sealed class ElevationService : IElevationService
         catch (Win32Exception ex) when (ex.NativeErrorCode == ShellConstants.ErrorCancelled)
         {
             // R-03：用户在 UAC 提示上点了"否"。
-            ShellLog.Warn("用户拒绝了 UAC 提权。");
+            AppLog.Warn(AppLogCategories.Shell, "用户拒绝了 UAC 提权。");
             return new ElevationResult
             {
                 PayloadPath = payloadPath,
@@ -111,7 +112,7 @@ public sealed class ElevationService : IElevationService
         }
         catch (Exception ex)
         {
-            ShellLog.Error("启动提权子进程失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "启动提权子进程失败", ex);
             return Failure(payloadPath, startedAt, "无法启动提权子进程。");
         }
 
@@ -123,7 +124,7 @@ public sealed class ElevationService : IElevationService
         }
         catch (OperationCanceledException)
         {
-            ShellLog.Warn("等待提权子进程被取消；子进程可能仍在后台执行。");
+            AppLog.Warn(AppLogCategories.Shell, "等待提权子进程被取消；子进程可能仍在后台执行。");
             return new ElevationResult
             {
                 PayloadPath = payloadPath,
@@ -142,7 +143,7 @@ public sealed class ElevationService : IElevationService
 
         if (document is null)
         {
-            ShellLog.Error($"提权子进程未写出可解析的 result 文件（退出码 {exitCode}）：{resultPath}");
+            AppLog.Error(AppLogCategories.Shell, $"提权子进程未写出可解析的 result 文件（退出码 {exitCode}）：{resultPath}");
             return new ElevationResult
             {
                 PayloadPath = payloadPath,
@@ -204,7 +205,7 @@ public sealed class ElevationService : IElevationService
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
                 {
                     // 文件可能仍被占用或尚未写完，下一轮重试。
-                    ShellLog.Warn($"读取 result 文件失败（第 {attempt + 1} 次）：{ex.GetType().Name}");
+                    AppLog.Warn(AppLogCategories.Shell, $"读取 result 文件失败（第 {attempt + 1} 次）：{ex.GetType().Name}");
                 }
             }
 

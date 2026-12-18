@@ -1,7 +1,8 @@
 using System.Text;
 using System.Text.Json;
 using SmartDesktop.Core.Models;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Diagnostics;
+using SmartDesktop.Core.Native;
 using SmartDesktop.Core.Storage;
 
 namespace SmartDesktop.Core.Shell;
@@ -72,7 +73,7 @@ public static class ElevatedApplyRunner
 
         if (!IsElevatedApplyInvocation(args))
         {
-            ShellLog.Error($"提权子进程参数非法：{string.Join(' ', args)}");
+            AppLog.Error(AppLogCategories.Shell, $"提权子进程参数非法：{string.Join(' ', args)}");
             return ExitInvalidPayload;
         }
 
@@ -89,20 +90,20 @@ public static class ElevatedApplyRunner
         string? errorMessage = null;
         int exitCode;
 
-        ShellLog.Info($"提权子进程启动：payload={payloadPath}");
+        AppLog.Info(AppLogCategories.Shell, $"提权子进程启动：payload={payloadPath}");
 
         // 以下两种情况连 result 文件都不写：
         // 路径不是绝对路径时，写文件会落到当前工作目录这类不可控位置；
         // payload 位于 .smartsd 时，子进程不得往用户数据目录里写任何东西。
         if (!Path.IsPathFullyQualified(payloadPath))
         {
-            ShellLog.Error($"payload 路径不是绝对路径，拒绝执行：{payloadPath}");
+            AppLog.Error(AppLogCategories.Shell, $"payload 路径不是绝对路径，拒绝执行：{payloadPath}");
             return ExitInvalidPayload;
         }
 
         if (IsInsideRepositoryDataDirectory(payloadPath))
         {
-            ShellLog.Error($"payload 位于仓库 .smartsd 数据目录内，拒绝执行：{payloadPath}");
+            AppLog.Error(AppLogCategories.Shell, $"payload 位于仓库 .smartsd 数据目录内，拒绝执行：{payloadPath}");
             return ExitInvalidPayload;
         }
 
@@ -121,7 +122,7 @@ public static class ElevatedApplyRunner
             }
             catch (Exception ex)
             {
-                ShellLog.Error("读取 payload 失败", ex);
+                AppLog.Error(AppLogCategories.Shell, "读取 payload 失败", ex);
                 errorMessage = "payload 文件无法解析，未执行任何操作。";
             }
 
@@ -131,7 +132,7 @@ public static class ElevatedApplyRunner
             }
             catch (Exception ex)
             {
-                ShellLog.Error("定位公共桌面失败", ex);
+                AppLog.Error(AppLogCategories.Shell, "定位公共桌面失败", ex);
                 errorMessage ??= "无法定位公共桌面目录，未执行任何操作。";
             }
         }
@@ -167,11 +168,11 @@ public static class ElevatedApplyRunner
         }
         catch (Exception ex)
         {
-            ShellLog.Error("写入 result 文件失败", ex);
+            AppLog.Error(AppLogCategories.Shell, "写入 result 文件失败", ex);
             return ExitResultWriteFailed;
         }
 
-        ShellLog.Info($"提权子进程结束：exit={exitCode} 成功={results.Count(r => r.IsSuccess)} 失败={results.Count(r => !r.IsSuccess)}");
+        AppLog.Info(AppLogCategories.Shell, $"提权子进程结束：exit={exitCode} 成功={results.Count(r => r.IsSuccess)} 失败={results.Count(r => !r.IsSuccess)}");
         return exitCode;
     }
 
@@ -213,39 +214,39 @@ public static class ElevatedApplyRunner
         if (!string.Equals(operation.Op, ElevationOperationKinds.MoveToLibrary, StringComparison.Ordinal))
         {
             // 7.5：未知 op 一律拒绝——新增取值必须走 ADR，否则子进程就成了任意操作执行器。
-            ShellLog.Warn($"拒绝未知操作类型：{operation.Op}");
+            AppLog.Warn(AppLogCategories.Shell, $"拒绝未知操作类型：{operation.Op}");
             return Failure(operation, $"不支持的操作类型：{operation.Op}");
         }
 
         if (!PublicDesktopPathGuard.TryValidate(operation.SourcePath, publicDesktop, out string normalized, out string? validationError))
         {
-            ShellLog.Warn($"路径校验未通过：{operation.SourcePath}（{validationError}）");
+            AppLog.Warn(AppLogCategories.Shell, $"路径校验未通过：{operation.SourcePath}（{validationError}）");
             return Failure(operation, validationError ?? "路径校验未通过");
         }
 
         // 7.7：破坏性操作先写日志再执行。
-        ShellLog.Intent("ElevatedRemovePublicDesktopItem", $"path={normalized} targetName={operation.TargetName}");
+        AppLog.Intent(AppLogCategories.Shell, "ElevatedRemovePublicDesktopItem", $"path={normalized} targetName={operation.TargetName}");
 
         try
         {
             File.Delete(normalized);
-            ShellLog.Info($"已从公共桌面移除：{normalized}");
+            AppLog.Info(AppLogCategories.Shell, $"已从公共桌面移除：{normalized}");
             return new ElevationOperationResult { Operation = operation, IsSuccess = true };
         }
         catch (UnauthorizedAccessException ex)
         {
-            ShellLog.Error($"权限不足，无法移除：{normalized}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"权限不足，无法移除：{normalized}", ex);
             return Failure(operation, "权限不足，无法移除（提权可能未生效）");
         }
         catch (IOException ex)
         {
             // 7.5：某项失败（如文件被占用）→ 保留该项在公共桌面，报告给用户，不阻断其余项。
-            ShellLog.Error($"文件被占用或无法移除：{normalized}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"文件被占用或无法移除：{normalized}", ex);
             return Failure(operation, "文件被占用或无法移除，已保留在公共桌面");
         }
         catch (Exception ex)
         {
-            ShellLog.Error($"移除失败：{normalized}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"移除失败：{normalized}", ex);
             return Failure(operation, "移除失败，已保留在公共桌面");
         }
     }

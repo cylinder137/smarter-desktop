@@ -62,6 +62,446 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 同步 main:切换 A2 正式提权 payload 模型 + 组合根接入桌面与迁移服务
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`
+- **改动原因**:
+  1. A2 已落地 `ElevationPayload` / `ElevationOperation` / `ElevationOperationKinds`,D 轨此前在 `Core/Migration` 内自建临时 DTO(`MigrationElevation*`)以规避「不修改 Core/Models」的约束,现可移除。
+  2. 组合根仍把 `IDesktopService` / `IFileMigrationService` 设为 `NotYetDelivered`,D 轨实现已交付但未接线。
+  3. ADR-20 重排了 5.6 步骤号,实现侧注释需同步。
+- **改动内容**:
+  1. `WritePayload` 改用 A2 正式模型;删除 `MigrationElevationOperationKinds` / `MigrationElevationOperation` / `MigrationElevationPayload` 三个临时类型(-50 行)。JSON 形状与原临时 DTO 完全一致(`op` / `sourcePath` / `targetName` / `targetDirectory` / `operations`),子进程反序列化行为不变。
+  2. 组合根接入 D 轨实现:`IDesktopService` → `DesktopService`(7 参)、`IFileMigrationService` → `FileMigrationService`(3 参,注入 `IElevationService`);补 `using SmartDesktop.Core.Desktops` / `SmartDesktop.Core.Migration`。
+  3. 同步 ADR-20 的 5.6 步骤号:`DesktopService.cs` 6 处、`DesktopServiceTests.cs` 2 处注释 —— 备份 1→3、切换 4→2、归档 2~3→4、删目录 3/4→4、链接库条目保留「3 条」→5。
+  4. 更新组合根测试断言:D 轨两契约由「未交付抛异常」改为「能取到」;`IWindowStyleService` / `ILibraryItemEditor` 仍验证未交付不静默降级。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L358-L372 | `WritePayload` 改用 `ElevationPayload` / `ElevationOperation` / `ElevationOperationKinds.MoveToFile` |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 删除原 L578-L627 | 移除三个临时 DTO 类型 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L2、L4 | 补 `using SmartDesktop.Core.Desktops` / `Migration` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L171-L182 | 两契约由 `NotYetDelivered` 改为真实装配 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L72、L220、L259、L268、L277、L524 | 5.6 步骤号注释同步 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L159、L223 | 5.6 步骤号注释同步 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | L84-L96、L145-L152 | D 轨契约断言改为「能取到」 |
+- **回滚方式**:`git revert <本次提交>`;或还原 `WritePayload` 用临时 DTO 并恢复三个类型定义,组合根两契约改回 `NotYetDelivered`,注释步骤号改回旧编号。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` **230 通过 / 0 失败**(main 基线 190 + D 轨 40)。
+- **遗留(跨轨缺口,需 B 轨补齐)**:D 生成的 payload 用 ADR-15 的 `moveToFile` op,但子进程 `ElevatedApplyRunner.ExecuteOperation` 当前**只接受 `MoveToLibrary`**,未知 op 一律拒绝;且不处理 `targetDirectory`(ADR-15 要求按本地状态指针校验白名单)。ADR-19 的 `restoreToPublicDesktop` 同样未实现。因此**公共桌面普通文件迁移在真实提权链路中仍跑不通** —— D 侧 payload 已按规范生成,缺的是子进程侧实现。本次未跨轨修改 `Core/Shell/**`。
+
+---
+
+### [B] 健康检查接入本地状态指针:闭合 R-01 与 AC-03 回退链路
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:R-01 —— 仓库盘掉线时 `settings.json` 读不到,`HealthService` 只依赖 `ISettingsStore.Current`,回退依据全丢。更严重的是 `RepositoryLayout.IsInitialized(rootPath)` 在卷不可达时必然为 false,`Check()` 会报 `NotInitialized`;而 `HealthReport.RequiresFallback` 定义为 `IsInitialized && (...)`,于是恒为 false,AC-03 的「5 秒内自动恢复系统默认桌面」永远不会触发。ADR-14 已提供本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` 作为离线兜底,此前未接入健康检查。
+- **改动内容**:
+  1. `HealthService` 构造函数新增可选参数 `LocalStateStore? localState = null`(向后兼容,既有三参调用不受影响);组合根改为注入 `_localState`。
+  2. 读取链按 ADR-14 落地:`settings.json` 为权威源、本地指针为只读兜底 —— `rootPath` / `originalDesktopPath` / `currentDesktopId` 均取 `settings ?? 指针`,新增 `NullIfWhiteSpace` 归一辅助。
+  3. 修正初始化判定:`isInitialized = layoutReady || (settingsRoot is null && pointerRoot is not null)` —— 仓库盘掉线时布局检查必然失败,但指针仍记录着 rootPath,此时属「已初始化但仓库不可用」,不再误报 `NotInitialized`,`RequiresFallback` 得以置真。
+  4. `TryRestoreOriginalDesktop` 的回退目标同样按 `settings ?? 指针` 读取,仓库盘掉线时仍能拿到 `originalDesktopPath`。
+  5. `ReadPointer()` 吞掉指针读取异常(按空指针处理并写日志),健康检查不因指针损坏而抛异常。
+  6. 检查日志补 `rootSource=settings|pointer|none`,便于排查回退依据来源。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L36、L42-L59 | 新增 `_localState` 字段与可选构造参数 |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L64-L162 | `Check()` 接入指针兜底,修正 `isInitialized` 判定,日志补 `rootSource` |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L167-L199 | `TryRestoreOriginalDesktop` 回退目标按 `settings ?? 指针` |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | L206-L226 | 新增 `ReadPointer()` 与 `NullIfWhiteSpace()` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L158-L162 | `IHealthService` 装配注入 `_localState` |
+  | `tests/SmartDesktop.Core.Tests/Shell/HealthServiceTests.cs` | L1-L5 | 补 `using SmartDesktop.Core.Storage` |
+  | `tests/SmartDesktop.Core.Tests/Shell/HealthServiceTests.cs` | L201-L299 | 新增 3 个用例 |
+- **回滚方式**:`git revert <本次提交>`;或移除构造函数的 `localState` 参数与 `_localState` 字段,`Check()` / `TryRestoreOriginalDesktop` 还原为只读 `_settings.Current`,组合根去掉注入。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **190 通过 / 0 失败**(基线 187 + 新增 3)。
+  - 新增用例:仓库盘掉线(UNC 不可达)靠指针判定已初始化并要求回退、掉线时回退依据来自指针、settings 有值时优先于指针。
+  - 既有 10 个用例未改动且全部仍通过 —— 不注入指针时行为与改动前完全一致。
+- **遗留(需 ADR 澄清,本次未擅自改语义)**:5.5 第 3 步写「恢复 `originalDesktopPath`」,但同一步的通知文案是「已恢复系统默认桌面」;而 3.4 + ADR-14 明确 `originalDesktopPath` 的语义是「回退到上次可用位置」、**不是**系统默认桌面,「恢复系统默认桌面」与卸载还原(AC-06)只用 `systemDefaultDesktopPath`。本次按 5.5 明文实现(用 `originalDesktopPath`)。两者在用户未重定向过桌面时等价;若用户装本程序前已重定向过桌面,则 AC-03 会恢复到其重定向目录而非系统默认。建议走 ADR-21 澄清回退目标字段。
+
+---
+
+### [DOC] 落地 ADR-20:删除桌面时切换前置,修订 5.6 步骤顺序
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:D 轨 `fccb53e` 返工把「切换当前桌面」前置到所有变更动作之前,与 5.6 原顺序(切换排在备份与归档之后的第 4 步)冲突。按 SSOT 铁律,代码与文档冲突时以文档为准,故先改文档再收口 D 的实现引用。
+- **改动内容**:
+  1. 0.3 ADR 台账新增 ADR-20:删除桌面时切换当前桌面**前置**到所有变更动作之前。理由:备份会往 links 写副本、归档会把普通文件移出待删桌面,两者都是变更动作;若它们先执行而切换失败,待删桌面已被改动,「中止删除」名不副实;前置后切换失败时待删桌面零改动,无需回滚。
+  2. 5.6 由 5 步重排为 8 步:新增「只读校验」(第 1 步)、「失败中止」(第 6 步)、「重新读取后删条目」(第 7 步);原第 4 步「切换」前置为第 2 步;原备份 / 询问 / 清单项 / 不触碰 files 顺延为第 3 / 4 / 5 / 8 步。
+  3. 第 6 步明确归档有失败项时绝不删除桌面文件夹(否则丢数据);第 7 步明确删除 JSON 条目前必须重新读取,因切换动作已改写 `currentDesktopId`,用旧快照覆盖会把刚切换成功的当前桌面改回被删桌面。
+  4. 节末加注:步骤编号按 ADR-20 重排,实现侧引用旧步骤号的注释须同步更新(D 轨 `DesktopService.cs` 4 处、`DesktopServiceTests.cs` 2 处,待 D 轨同步 main 时一并处理)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L60 | ADR 台账新增 ADR-20 |
+  | `DESIGN.md` | L436-L449 | 5.6 由 5 步重排为 8 步,切换前置为第 2 步 |
+- **回滚方式**:`git revert <本次提交>`;或删除 L60 的 ADR-20 行,并将 L436-L449 还原为原 5 步顺序(备份 / 询问 / 清单项 / 切换 / 不触碰 files)。
+- **验证**:
+  - 与 D 轨实现逐条对照:`DesktopService.Delete` 实际顺序为「只读校验 → 切换(仅当删的是当前桌面)→ 备份 .lnk → 归档 → 删目录 → 重新读取后删条目」,与新 5.6 的第 1 / 2 / 3 / 4 / 5 / 7 步一致。
+  - 新增的「备份不全中止」「归档失败中止」对应实现中的两处中止分支。
+  - 全文检索确认 DESIGN.md 内无其他位置引用 5.6 步骤号,重排不影响其他章节。
+  - 本改动不含代码,不涉及 `dotnet build` / `dotnet test`。
+
+---
+
+### [C] 修正测试断言:目标路径比较改为大小写不敏感(OrdinalIgnoreCase)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C-sync`
+- **改动原因**:Shell Link API 返回的目标路径可能与测试构造路径大小写不一致(Windows 路径语义不区分大小写),三处对原始 `ShortcutInfo.TargetPath` 的 `Assert.Equal` 用大小写敏感比较,在部分环境误报失败。
+- **改动内容**:三处断言改用 xUnit 的 `ignoreCase: true`(内部即 `StringComparer.OrdinalIgnoreCase`);不改生产代码,`ShortcutInfo.TargetPath` 保留原始路径行为。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `tests/SmartDesktop.Core.Tests/Shortcuts/ShortcutParserTests.cs` | L172 | `Parse_ValidLnk_ExtractsFields` 目标路径比较加 `ignoreCase: true` |
+  | `tests/SmartDesktop.Core.Tests/Shortcuts/ShortcutParserTests.cs` | L191 | `Parse_FolderTarget_SetsIsFolder` 同上 |
+  | `tests/SmartDesktop.Core.Tests/Sync/DesktopLinkSynchronizerTests.cs` | L89 | `Synchronize_OverwritesManifestItemWithDifferentContent` 同上 |
+- **回滚方式**:`git revert <本次提交>`;或将三处 `ignoreCase: true` 参数删除还原为大小写敏感比较。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` 141 通过 / 0 失败。
+### [D] 返工:切换前置到所有变更动作之前(keepFiles=true 归档不得早于切换)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`
+- **改动原因**:验收方第二轮审查指出:`keepFiles=true` 时**归档早于切换**。上一版顺序是
+  "备份 → 归档 → 切换 → 删目录",若切换失败,待删桌面目录与清单虽保留,普通文件却已被移入 `files`,
+  与"中止删除、原状保持"的承诺不符;且新增的切换失败用例只覆盖了 `keepFiles:false`。
+- **改动内容**:`Delete` 改为 **只读校验 → 切换(仅当删的是当前桌面) → 备份 .lnk → 归档 → 删目录 → 重新读取后删条目**。
+  切换之前**不做任何变更动作**(不备份、不归档、不删),因此切换失败时待删桌面零改动:
+  目录、其中的文件、links、JSON 条目、两个 `currentDesktopId` 全部原样,**无需回滚**。
+  切换成功之后的各步若失败仍中止删除:待删桌面目录与 JSON 条目保留,当前桌面已切到备用桌面
+  (有效且安全的状态),异常消息里明确写出。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L21-L44 | 类注释改为完整的新顺序说明 + 理由 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L202-L286 | `Delete` 把切换块前移到备份/归档之前;备份/归档的异常消息补"当前桌面已切换"提示 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L326-L367 | 新增:`keepFiles=true` + 切换失败 → 文件仍在原桌面、files 无归档子目录、links 无新副本 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L368-L394 | 新增:`keepFiles=true` + 当前桌面 → 切换成功后归档并删除的完整路径 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L395-L425 | 新增:切换成功后归档失败 → 中止删除、待删桌面保留、当前桌面已切到备用桌面 |
+- **回滚方式**:`git revert <本提交>`;会退回"备份 → 归档 → 切换"的顺序(审查已判定不安全),回滚前请确认。
+- **验证**:`dotnet build` 0 错 0 警告;Desktops 定向测试 26 通过。
+- **遗留**:本轮顺序与 DESIGN 5.6 的步骤文字仍不一致(5.6 写作"备份 → 询问 → 归档/删除 → 切当前桌面"),
+  按项目规则须由 DOC 轨先出 ADR-20 更新设计,再由 D 轨做代码收口。D 轨不写 `docs/**`,草稿已提交给验收方。
+
+### [D] 集成:切换到 B2 统一日志入口 AppLog(7.7),删除 D 轨临时 MigrationLog
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(已 rebase 到 `main` = `de20c91`)
+- **改动原因**:B2 的 `Core/Diagnostics/AppLog`(7.7 统一日志入口)已随 `2ec4585` 进入 main。
+  D 轨任务书约定"B2 未落地时先用自己目录内的最小抽象,B2 进 main 后统一切换"——现在兑现,
+  避免全程序集出现两套日志入口。
+- **改动内容**:33 处日志调用改为 `AppLog.*` + `AppLogCategories.Migration` / `AppLogCategories.Desktops`;
+  删除 D 轨临时实现 `Core/Migration/MigrationLog.cs`。语义不变:破坏性操作仍**先写意图日志再执行**,
+  日志失败不阻断业务;`AppLog.Error` 现在记录完整堆栈(7.7 要求),比临时实现只记类型与消息更完整。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 全文 8 处 | `MigrationLog.*` → `AppLog.*(AppLogCategories.Migration, …)`,补 `using SmartDesktop.Core.Diagnostics` |
+  | `src/SmartDesktop.Core/Migration/FileMover.cs` | 全文 7 处 | 同上 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | 全文 18 处 | `MigrationLog.*` → `AppLog.*(AppLogCategories.Desktops, …)` |
+  | `src/SmartDesktop.Core/Migration/MigrationLog.cs` | 全文 84 行 | **删除**(职责由 `Core/Diagnostics/AppLog` 承担) |
+- **回滚方式**:`git revert <本提交>`(会恢复临时 `MigrationLog` 与 33 处调用)。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **191 通过**(rebase 后含 main 的 B2 Diagnostics 用例),失败 0。
+- **说明**:本次改动只落在 D 轨拥有的 `Core/Migration/**` 与 `Core/Desktops/**` 内,
+  **未新建也未修改** `Core/Diagnostics/**`(归 B 轨)。
+
+### [D] 审查修复:删除当前桌面改为"先切换后删除";公共桌面路径读不到时中止计划;清单写入成员对齐 ADR-18
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(基线 `main` = `bbf2be1`)
+- **改动原因**:验收方审查 `27aff9f` 提出两项数据安全阻塞问题,另有一项与新冻结的 ADR-18 签名不一致:
+  1. **删除当前桌面的顺序**:`Delete` 先删目录、后切备用桌面,切换失败只记日志。系统桌面路径与两个
+     `currentDesktopId` 会指向一个已删除的目录,且调用方收不到失败(`Delete` 无返回值)。不满足 5.6
+     "删除当前桌面后切到默认/剩余桌面"的预期。
+  2. **公共桌面路径读取失败静默降级**:`TryGetPublicDesktopPath()` 返回 `null` 后,`RequiresElevation`
+     一律为 `false`,公共桌面项在 `Execute` 期按普通文件移动,绕过提权与目标白名单校验(7.5 / ADR-15)。
+  3. **ADR-18 §3 冻结签名**:清单写入成员应为 `SetShortcutIds(string, IReadOnlyCollection<string>)` 与
+     `AddShortcuts(string, IReadOnlyCollection<string>)`(复数、批量,以 E 轨端口为准);原实现是 ADR-17 的
+     `IEnumerable<string>` + 单数 `AddShortcut(string, string)`。
+- **改动内容**:
+  - `Delete`:切换前置。备份 .lnk → 归档 → **删的是当前桌面则先切备用桌面并确认成功** → 才删目录 → 重新读取
+    `desktops.json` 再移除条目(避免用删除前的旧快照覆盖 `SwitchTo` 刚写入的 `currentDesktopId`)。
+    切换失败 / 无可切换桌面 → 抛异常中止,**旧目录、JSON 条目与设置全部保持原样**。
+  - `FileMigrationService`:`IKnownFolderService` 改为**必填**依赖;读不到公共桌面路径时不再静默降级,
+    只放行"能证明在用户桌面之下"的源根,其余一律抛 `InvalidOperationException` 中止计划(计划期只读,不动文件)。
+  - `DesktopService`:清单写入成员改为 ADR-18 冻结签名。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L21-L34 | 类注释补"先切换、后删除"的理由 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L192-L265 | `Delete` 改为切换前置 + 失败中止 + 重新读取后删条目 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L356-L419 | `SetShortcutIds` / `AddShortcuts` 改为 ADR-18 冻结签名 |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L34-L80 | `knownFolders` 改为必填(两个构造都校验) |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L87-L102 | `Plan` 读不到公共桌面路径时走 `EnsureRootsProvablyNotPublic` |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L497-L575 | 新增 `TryGetUserDesktopPath` / `EnsureRootsProvablyNotPublic`;`IsUnderPublicDesktop` 泛化为 `IsUnderDirectory` |
+  | `tests/SmartDesktop.Core.Tests/Migration/MigrationFakes.cs` | L34-L70 | fake 增 `ThrowOnGetPublicDesktop` / `ThrowOnGetDesktop` / `BeforeSetDesktopPath` |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | L34-L41 | 新增 `CreateService` 统一注入 fake 已知文件夹 |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | L102-L160 | 新增 3 个用例:公共桌面路径读失败中止 / 只扫用户桌面照常 / 两个路径都读不到中止 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L264-L341 | 新增 3 个用例:先切换成功再删目录 / 切换失败中止且原状保留 / 最后一个桌面中止 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L451-L471 | `AddShortcut` 用例改为批量 `AddShortcuts` |
+- **回滚方式**:`git revert <本提交>`;或按上表逐文件 `git checkout <上一提交> -- <路径>`。
+  `Delete` 回滚会恢复"先删后切"的旧行为(审查已判定不安全),回滚前请确认。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **183 通过**(上一版 177 + 本次新增 6),失败 0。
+- **遗留**:5.6 的步骤文字仍把"切到默认/剩余桌面"列在删除之后,本次按"结果要求"实现为切换前置;
+  是否需要 ADR 订正 5.6 的步骤顺序,由 DOC 轨裁决(D 轨不写 `docs/**`)。
+
+### [D] 实现 IFileMigrationService 与 IDesktopService(迁移归档 + 桌面增删改查切换)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(基线 `main` = `bbf2be1`)
+- **改动原因**:D 轨任务书(`docs/wave2/D-TRACK-BRIEF.md`)。`IFileMigrationService`(4.3 / 7.6)此前无实现;
+  `IDesktopService` 按 ADR-10 归 D 轨实现(5.3 切换、5.6 删除归档);ADR-17 追加的清单写入成员
+  `SetShortcutIds` / `AddShortcut` 由 D 轨实现。
+- **改动内容**:
+  1. **迁移基础设施**:
+     - `LongPath`:7.8 统一 `\\?\` 前缀(含 UNC → `\\?\UNC\`),以及等价判断与去前缀。
+     - `TargetPathResolver`:4.3 同名冲突加 ` (2)` / ` (3)` 序号;冲突判定同时覆盖磁盘已有项与
+       **本次计划内已分配的目标名**(两个源目录各有同名文件时不会互相覆盖)。
+     - `FileMover`:7.6 同卷 `File.Move` / `Directory.Move`,跨卷 `Microsoft.VisualBasic.FileIO.FileSystem`;
+       **失败后回查源是否仍在** —— 源在则判失败且保留原文件、清理本次产生的残缺目标;
+       源已消失而目标完整则判成功;两者皆无则给最高级别告警。移动原语抽成
+       `IFileMoveBackend` / `PhysicalFileMoveBackend`,使"跨卷搬到一半失败"可在单卷测试机上验证。
+     - `MigrationSnapshot`:4.7 状态快照 + 反向回退;**原路径被占用时提示且不覆盖**。
+     - `MigrationLog`:7.7 破坏性操作先写意图日志;按任务书约定只在 D 轨自己目录内提供最小实现,
+       **未新建 `Core/Diagnostics/**`**(归 B2 轨)。
+  2. **`FileMigrationService`**:
+     - `Plan`:只读扫描非 `.lnk` 项,`.url` 单列为 `NetworkShortcut`,默认全选可逐项取消;
+       公共桌面项标 `RequiresElevation`;计划阶段即分配好不冲突的 `PlannedTargetPath`。
+     - `Execute`:按**每项的 `PlannedTargetPath`** 落盘(ADR-17 记载的 E 轨实现假设);
+       单项失败不中断整批;公共桌面项合并为一次提权 payload(ADR-15 的 `moveToFile` + `targetDirectory`);
+       UAC 被拒 → `IsCancelled` → 该项降级为"留在公共桌面"(R-03);无提权能力时同样降级,绝不绕过权限。
+  3. **`DesktopService`**:
+     - `Create` 按 ADR-12 定名(显示名可重名、目录名唯一加序号、`新建桌面n` 取最小可用 n、
+       保留名 `links` / `files` / `.smartsd` 避开);默认清单取当前桌面(以 settings 为准,3.3)。
+     - `Rename` 只改显示名不动目录名(3.1)。
+     - `Delete` 严格按 5.6 顺序:备份全部 `.lnk` 进 links(`ILibraryService.Upsert` 并记录来源路径)
+       → `keepFiles` 为真则归档非快捷方式文件到 `files\<同名>`(已存在加时间戳后缀)
+       → 删桌面文件夹与 JSON 条目 → 删的是当前桌面则切默认桌面。
+       **备份或归档有失败项时抛 `IOException` 中止删除**,避免丢数据。文件仓库桌面不可删除。
+     - `SwitchTo` 严格按 5.3 六步:校验(存在且可写,用即建即删探针)→ C 轨 `DesktopLinkSynchronizer`
+       同步 → B 轨 `TrySetDesktopPath` → B 轨刷新(**不重启 explorer**)→ 更新**两个** `currentDesktopId`
+       → 第 3 / 4 步失败时把桌面路径改回切换前的值。
+     - `SetShortcutIds` / `AddShortcut`:写清单落盘;当前桌面受影响时立即同步一次(2.3 治理流)。
+     - `desktops.json` 状态为 `Corrupted` / `UnsupportedVersion` 时拒绝写入,不覆盖原文件(3.5)。
+- **涉及文件**(全部为新增):
+  | 文件 | 行数 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/MigrationLog.cs` | 新增,共 84 行 | 7.7 最小日志入口(不新建 `Core/Diagnostics`) |
+  | `src/SmartDesktop.Core/Migration/LongPath.cs` | 新增,共 109 行 | 7.8 `\\?\` 长路径前缀 |
+  | `src/SmartDesktop.Core/Migration/TargetPathResolver.cs` | 新增,共 68 行 | 4.3 同名冲突序号 |
+  | `src/SmartDesktop.Core/Migration/FileMover.cs` | 新增,共 332 行 | 7.6 同卷 / 跨卷移动 + 失败保留原文件 |
+  | `src/SmartDesktop.Core/Migration/MigrationSnapshot.cs` | 新增,共 108 行 | 4.7 状态快照与回退 |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 新增,共 566 行 | `IFileMigrationService` 实现 + ADR-15 payload 形状 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | 新增,共 750 行 | `IDesktopService` 实现 + ADR-17 两成员 |
+  | `tests/SmartDesktop.Core.Tests/Migration/MigrationFakes.cs` | 新增,共 181 行 | D 轨自用假实现(不引入 Mock 框架) |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | 新增,共 328 行 | 迁移 12 个用例 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | 新增,共 438 行 | 桌面 19 个用例 |
+- **未改动**:`Core/Contracts/**`、`Core/Models/**`、`Core/Native/**`、`Core/Diagnostics/**`(未新建)、
+  `App/**`、`SmartDesktop.Core.csproj`(见下方说明)。
+- **`Microsoft.VisualBasic.Core` 依赖说明**:任务书允许在 `Core.csproj` 加一条 `PackageReference`。
+  实测 **NuGet 上不存在 `Microsoft.VisualBasic.Core` 这个包 ID**(404),而
+  `Microsoft.VisualBasic.Core.dll` 已随 .NET 10 共享框架(`Microsoft.NETCore.App.Ref`)提供,
+  `Microsoft.VisualBasic.FileIO.FileSystem` 在 `net10.0-windows` 下可直接引用且编译通过。
+  因此**未修改 csproj**,A2 轨无需再处理这一条。
+- **回滚方式**:全部为新增文件,`git revert <hash>` 或直接删除上表 10 个文件即可;
+  未修改任何既有文件,回滚不会影响 A / B / C 三轨的交付。
+- **验证**:
+  - `dotnet build`:**0 错误 0 警告**。
+  - `dotnet test`:**177 通过 / 0 失败**(基线 146 + D 轨 31)。
+  - 破坏性场景(同名冲突、跨卷失败保留原文件、文件被占用、Delete 备份与归档、SwitchTo 回滚)
+    **全部在临时目录构造,未触碰真实桌面**;系统桌面路径与 Shell 刷新走假实现,未改动真实系统状态。
+- **四项自检**:
+  - 未越界写入他轨目录:仅写 `Core/Migration/**`、`Core/Desktops/**` 与对应测试子目录。
+  - 未引入第三方依赖:`csproj` 未改动。
+  - App 层无 P/Invoke:未触碰 `App/**`;D 轨目录内无任何 P/Invoke / COM 声明。
+  - Core 未引用 WPF 命名空间。
+
+### [A2] 契约面 v2 落地:四个契约文件 + 模型扩展 + 本地状态指针 + 仓库初始化 + 组合根
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/A2-contract-v2`(基线 `main` = `de20c91`)
+- **改动原因**:ADR-18 已冻结契约面 v2 的签名(9.2 第三步完成),A2 追加波次要把它落成真实文件,并补齐其他轨等待的模型与存储能力:ADR-14 的本地状态指针、ADR-15 的提权目标目录、ADR-19 的新 op、ADR-11 的组合根。
+- **改动内容**:
+  1. **契约面 v2 四个文件**:新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 实现);`IDesktopService` 末尾追加 `SetShortcutIds` / `AddShortcuts`(D 轨实现)。签名与 ADR-18 逐字一致,v1 的 11 个接口一字未改。
+  2. **模型**:`LibraryItem` 增 `isCommon`;`AppSettings` 补 6 个字段(theme / uiLanguage / startupDelaySeconds / systemDefaultDesktopPath / restoreLastDesktopOnStartup / `floatingBall.placement`)并按 3.4 示例重排字段顺序;新增 `AppTheme`、`FloatingBallPlacement`、`LibraryReconcileReport`、`LocalStateSnapshot`;`ElevationOperation` 增可选 `targetDirectory`;`ElevationOperationKinds` 增 `moveToFile` 与 `restoreToPublicDesktop`。
+  3. **存储**:新增 `LocalStateStore`(ADR-14 本地状态指针,读写 `%LOCALAPPDATA%\SmartDesktop\state.json`)与 `RepositoryInitializer`(4.2 建 `links` / `files` / `.smartsd` 与三份初始 JSON,失败回滚不留半成品,重复执行不覆盖已有文件);`JsonStore` 新增 `PreventSchemaDowngrade` 开关,磁盘版本更高时拒绝覆盖;`SettingsStore` 保存后刷新指针。
+  4. **组合根**:新增 `Core/Composition/CoreServiceProvider`(ADR-11),按 ADR-17 的加载器契约以无参构造 + public 契约接口成员暴露能力;B / C / D 轨尚未交付的四个契约取值时抛面向用户的 `AppServicesUnavailableException`,不静默降级。
+  5. **测试**:新增 6 个测试文件 / 33 个用例(契约签名逐字核对、模型默认值与往返、指针读写、仓库初始化、防降级、组合根反射装配),归 `tests/SmartDesktop.Core.Tests/Models/` 与 `/Storage/`(9.5)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Contracts/IWindowStyleService.cs` | 新增,共 14 行 | 悬浮球窗口样式契约 |
+  | `src/SmartDesktop.Core/Contracts/ILibraryItemEditor.cs` | 新增,共 31 行 | 链接库条目治理契约 |
+  | `src/SmartDesktop.Core/Contracts/IRepositoryInitializer.cs` | 新增,共 14 行 | 仓库初始化契约 |
+  | `src/SmartDesktop.Core/Contracts/IDesktopService.cs` | L40-L49 | 追加 `SetShortcutIds` / `AddShortcuts` |
+  | `src/SmartDesktop.Core/Models/AppSettings.cs` | L9、L34-L64 | 补 6 个字段并按 3.4 示例重排顺序 |
+  | `src/SmartDesktop.Core/Models/AppTheme.cs` | 新增,共 14 行 | 主题枚举 |
+  | `src/SmartDesktop.Core/Models/FloatingBallPlacement.cs` | 新增,共 19 行 | 悬浮球摆放位置 |
+  | `src/SmartDesktop.Core/Models/LibraryReconcileReport.cs` | 新增,共 18 行 | 轻量对账报告 |
+  | `src/SmartDesktop.Core/Models/LocalStateSnapshot.cs` | 新增,共 28 行 | 本地状态指针内容 |
+  | `src/SmartDesktop.Core/Models/LibraryItem.cs` | L62-L65 | 增 `isCommon` |
+  | `src/SmartDesktop.Core/Models/FloatingBallSettings.cs` | L14-L17 | 增 `placement` |
+  | `src/SmartDesktop.Core/Models/ElevationOperation.cs` | L21-L27 | 增可选 `targetDirectory` |
+  | `src/SmartDesktop.Core/Models/ElevationOperationKinds.cs` | L14-L19 | 增 `moveToFile` / `restoreToPublicDesktop` |
+  | `src/SmartDesktop.Core/Storage/LocalStateStore.cs` | 新增,共 82 行 | ADR-14 本地状态指针 |
+  | `src/SmartDesktop.Core/Storage/RepositoryInitializer.cs` | 新增,共 141 行 | 4.2 仓库初始化 |
+  | `src/SmartDesktop.Core/Storage/JsonStore.cs` | L24-L25、L111-L115、L168-L204 | 防降级检查 |
+  | `src/SmartDesktop.Core/Storage/JsonStoreOptions.cs` | L31-L40 | 增 `PreventSchemaDowngrade` 开关 |
+  | `src/SmartDesktop.Core/Storage/SettingsStore.cs` | L2、L19、L26、L29、L36、L68-L82 | 保存后刷新指针 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | 新增,共 180 行 | 组合根 |
+  | `src/SmartDesktop.Core/Composition/AppServicesUnavailableException.cs` | 新增,共 14 行 | 缺项异常 |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSignatureTests.cs` | 新增,共 89 行 | 契约签名逐字核对 |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSurfaceV2ModelTests.cs` | 新增,共 154 行 | 模型默认值与往返 |
+  | `tests/SmartDesktop.Core.Tests/Storage/LocalStateStoreTests.cs` | 新增,共 75 行 | 指针读写 |
+  | `tests/SmartDesktop.Core.Tests/Storage/RepositoryInitializerTests.cs` | 新增,共 74 行 | 仓库初始化 |
+  | `tests/SmartDesktop.Core.Tests/Storage/JsonStoreDowngradeTests.cs` | 新增,共 38 行 | 防降级覆盖 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | 新增,共 133 行 | 组合根加载器契约 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;契约文件、组合根与测试为新增,删除即可;模型与存储的局部改动按上表行号还原。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **187 全绿**(基线 154 + 新增 33)。
+  - `ContractSignatureTests` 用反射逐个核对四个契约的方法名、参数类型、参数名与返回类型,与 ADR-18 逐字一致。
+  - `AppSettings` 字段顺序与 3.4 示例一致;旧数据缺新字段时按默认值读取(有专门用例)。
+  - 组合根按 ADR-17 的加载器契约反射取值:已交付的契约可取到,未交付的 4 个按"缺项"处理而不静默降级。
+  - 写入边界核对:`git status` 只含 `Core/Contracts` / `Core/Models` / `Core/Storage` / `Core/Composition` 与 `tests/.../Models` / `tests/.../Storage`,未触碰 B / C / D / E 轨文件。
+  - 未 push origin;合入 main 由验收方推进。
+### [DOC] B 轨真机验收第 1 项通过:切桌面后图标立即刷新(用户肉眼确认)
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:上一条验收记录(`8f0e896`)中的「肉眼确认」一项待用户回答;用户于 2026-12-18 19:26 确认「立刻刷新了」,B 轨 9.1 真机验收第 1 项据此判定通过。
+- **改动内容**:
+  1. `DESIGN.md` 9.1 的 B 轨验收列标注真机验收进度:切桌面后图标立即刷新 **已通过(2026-12-18)**;提权子进程能删公共项 **待 UAC 交互**。
+  2. 本条为 `8f0e896` 的结论补记,原记录不改写(DEVLOG 只增不删)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L898 | 9.1 B 轨验收列标注真机验收进度 |
+  | `DEVLOG.md` | L65-L82 | 本条结论补记 |
+- **回滚方式**:`git revert <本条提交 hash>`;本条只改文档标注,不影响代码与运行时行为。
+- **验证**:
+  - 机械证据已在 `8f0e896` 记录:`SetDesktopPath 成功` ×2、`Shell 刷新完成(SHCNE_ASSOCCHANGED + WM_SETTINGCHANGE 广播完成=True)` ×2、`ForceRefresh 投递 F5 完成 down=True up=True` ×2、注册表两处恢复为 `E:\personalProjects\便捷桌面实验目录\Agent`。
+  - 肉眼证据:用户在切出的 20 秒窗口内确认桌面图标**立刻刷新**为探针目录中的两个文件。
+  - 9.1 B 轨真机验收由 2 项待做变为 **1 项已过、1 项待 UAC 交互**。
+
+### [DOC] B 轨真机验收:切桌面后图标立即刷新(验收方代跑)+ 推送 main 到 origin/main
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:
+  1. B 轨两项真机验收中的「切桌面后图标立即刷新」长期挂起,阻塞 B 轨验收闭环;用户于 2026-12-18 授权当场执行。
+  2. main 积压 21 个提交未推送,各轨成果只存在于本地。
+- **改动内容**:
+  1. 用 main 基线编译一次性真机验收工具(**不入库**,位于 `%TEMP%\sd-realtest`),在真机上执行:读原桌面路径 → 建临时探针目录(2 个 txt)→ `SHSetKnownFolderPath` 切到探针目录 → 5.4 两级刷新(`SHCNE_ASSOCCHANGED` + `WM_SETTINGCHANGE` + 向 `SHELLDLL_DefView` 投递 F5)→ 停留 20 秒供肉眼观察 → 切回原路径 → 再次刷新 → 读回校验。恢复逻辑写在 `finally`,异常也会切回。
+  2. 推送 `main` → `origin/main`(`e60eba9..de20c91`,21 个提交)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | L65-L86 | 本条验收与推送记录 |
+- **回滚方式**:桌面路径已恢复为 `E:\personalProjects\便捷桌面实验目录\Agent`,无需回滚;若需撤销推送,在本地 `git revert` 后反向推送。
+- **验证**:
+  - `SetDesktopPath` 两次均成功(第一次切到探针目录,第二次切回原路径),读回值与目标一致(`IS_ORIGINAL=True`)。
+  - 注册表 `User Shell Folders\Desktop` 与 `Shell Folders\Desktop` 两处均恢复为 `E:\personalProjects\便捷桌面实验目录\Agent`。
+  - 日志(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`)记录 `SetDesktopPath 成功(SHSetKnownFolderPath)`、`Shell 刷新完成(SHCNE_ASSOCCHANGED + WM_SETTINGCHANGE 广播完成=True)`、`ForceRefresh 投递 F5 完成:down=True up=True` 各两次(切出、切回)。
+  - **肉眼确认待用户补一句**:切出的 20 秒内桌面图标是否立刻变为探针目录里的两个文件。
+  - 遗留:探针目录 `%TEMP%\sd-desktop-probe`(2 个 txt)因本机安全策略禁止 CLI 永久删除而保留,可自行删除;验收工具目录 `%TEMP%\sd-realtest` 保留以便复跑。
+  - B 轨另一项真机验收(提权子进程真实删除公共桌面项)仍需 UAC 交互,**本轮未做**。
+
+### [DOC] 契约面 v2 冻结(ADR-18)+ 新提权 op 授权(ADR-19)+ 9.5 补 Diagnostics 行
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进;同批快进合入 B 轨 `2ec4585` 统一日志入口)
+- **改动原因**:
+  1. ADR-017 只**受理**了 E 轨暴露的 8 处契约缺口,**没有冻结签名** —— 正文「决策(建议)」措辞仍是建议,「影响」一节写的是"G1 ~ G4 若被采纳,按 9.2 走「提出 → 通知 → 冻结新版本」"。9.2 的第三步「冻结新版本」未完成,B 轨因此无法落地 `IWindowStyleService`,E 轨无法安全删除 `App/Ports/**`。
+  2. B 轨的 `restoreToPublicDesktop` 缺**单独 ADR**(7.5 + ADR-017 决策 3),未获授权不能实现。
+  3. B 轨已按 `SmartDesktop.Core.Tests.Diagnostics` 落地测试目录,9.5 表无对应行,下次验收会被判越界建目录。
+  4. 另发现 ADR-017 **文档缺陷**:文件头引用了文末「验收方裁决」章节,但全文没有该章节。
+- **改动内容**:
+  1. 新增 `docs/adr/ADR-018-contract-surface-v2-freeze.md`:把 G1 ~ G5 落成可照抄的签名。新增接口签名**沿用 E 轨端口原样**;订正 `AddShortcut` → `AddShortcuts`(以 E 轨端口的复数批量形式为准);给出契约文件 / 实现归属与解锁关系;v1 的 11 个接口签名一字不改。
+  2. 新增 `docs/adr/ADR-019-restore-to-public-desktop-op.md`:授权新 op `restoreToPublicDesktop`(复制回公共桌面、目标固定为公共桌面目录、不接受 `targetDirectory`、白名单根取自本地状态指针、已存在不覆盖);并明确"移出类"与"写入类"op 的校验方向不同。
+  3. `docs/adr/ADR-017-e-track-contract-gaps.md` 补「验收方裁决」章节:G1 ~ G8 逐条落点 + 指向 ADR-18 / ADR-19,并同步文件头待办行(**修复引用了不存在章节的缺陷**);正文其余内容保留原稿不改写。
+  4. `DESIGN.md` 同步:0.3 台账登记 ADR-18 / ADR-19;3.2 schema 与字段语义补 `isCommon`;3.4 schema 与字段说明补 6 个设置字段与 `floatingBall.placement`;7.5 补新 op 与两类 op 校验方向;8.4 契约面 v2 段改指 ADR-18;9.1 A2 行补 ADR-19 与「四个契约文件」;9.5 B 行补 `/Diagnostics/`。
+  5. 新增 `docs/wave2/A2-TRACK-BRIEF.md`:A2 追加波次任务书 —— 契约面 v2 四个契约文件、模型扩展、存储(`LocalStateStore` / `RepositoryInitializer` / JsonStore 防降级)、组合根、测试归属与写入边界。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L58-L59 | 0.3 台账登记 ADR-18 / ADR-19 |
+  | `DESIGN.md` | L205、L226 | 3.2 补 `isCommon` 示例与字段语义 |
+  | `DESIGN.md` | L273-L276、L279、L294-L296 | 3.4 补 6 个设置字段、`floatingBall.placement` 与字段说明 |
+  | `DESIGN.md` | L650、L652 | 7.5 补 `restoreToPublicDesktop` 与两类 op 校验方向 |
+  | `DESIGN.md` | L830 | 8.4 契约面 v2 段改指 ADR-18,订正 `AddShortcuts` |
+  | `DESIGN.md` | L897 | 9.1 A2 行补 ADR-19 与契约文件清单 |
+  | `DESIGN.md` | L936 | 9.5 B 行补 `/Diagnostics/` 测试目录 |
+  | `docs/adr/ADR-017-e-track-contract-gaps.md` | L12、L76-L96 | 补「验收方裁决」章节并同步待办行 |
+  | `docs/adr/ADR-018-contract-surface-v2-freeze.md` | 新增,共 149 行 | 契约面 v2 冻结(G1 ~ G5 逐条定稿) |
+  | `docs/adr/ADR-019-restore-to-public-desktop-op.md` | 新增,共 49 行 | 新提权 op `restoreToPublicDesktop` 授权 |
+  | `docs/wave2/A2-TRACK-BRIEF.md` | 新增,共 59 行 | A2 追加波次任务书 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;若只撤销新增 ADR,删除对应文件并同时还原 `DESIGN.md` 的 L58-L59、L650、L652、L830、L897 与 ADR-017 的 L12 / L76-L96。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **154 全绿**(基线为 B 轨 Diagnostics 合入后的 154)。
+  - ADR-018 §1 / §2 / §5 的接口签名与 E 轨 `src/SmartDesktop.App/Ports/*.cs` 逐字比对一致;§3 按 E 轨端口订正为 `AddShortcuts`。
+  - 全文检索 `AddShortcut(` 已无单数残留。
+  - ADR-017 文件头引用的「验收方裁决」章节已实际存在(L76 起)。
+  - 9.5 B 行与 B 轨实际目录 `tests/SmartDesktop.Core.Tests/Diagnostics/` 一致。
+  - 本批只改文档,未触碰任何 `.cs` 文件;`git status` 仅含本条 5 个文件。
+
+### [B] B2:Core/Diagnostics 统一日志入口(AppLog)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-diagnostics`(基线 `main` = `df08fdc`)
+- **改动原因**:9.1 已把 `Core/Diagnostics/**`(统一日志入口,7.7)划归 **B 轨**;B 轨首轮因当时 9.1 未认领该目录,把日志放在自己的 `Core/Shell/ShellLog.cs`。
+  7.7 要求日志记录切换 / 迁移 / 提权结果与失败堆栈,属**跨轨公共能力**(C / D 轨记录同步与迁移结果同样需要),
+  继续放在 Shell 目录会让其他轨道各自造轮子。
+- **改动内容**:
+  1. 新增 `Core/Diagnostics/AppLog.cs`(139 行):`public static class AppLog` + `AppLogCategories`。
+     四个方法 `Intent` / `Info` / `Warn` / `Error` **首参强制 category**(编译期保证来源可追溯,
+     不提供无 category 重载);`Error` 记录 `exception.ToString()`(含堆栈,7.7 明确要求记录失败堆栈,
+     原 `ShellLog` 只记类型与消息);落点仍为 `%LOCALAPPDATA%\SmartDesktop\logs\yyyy-MM-dd.log`,
+     UTF-8 无 BOM + LF、只追加、写入失败静默降级不阻断业务;新增 `internal LogDirectoryOverride` 供测试隔离。
+  2. 删除 `Core/Shell/ShellLog.cs`(88 行)。
+  3. B 轨 8 个实现文件共 **66 处**调用改为 `AppLog.X(AppLogCategories.Shell, ...)`,并补 `using`。
+  4. 新增 `tests/SmartDesktop.Core.Tests/Diagnostics/AppLogTests.cs`(171 行,8 用例):
+     默认目录落点、按本地日期分文件、级别与类别格式、意图日志格式、错误含堆栈、UTF-8 无 BOM + LF、
+     200 路并发写不丢行、写入失败不抛异常、空类别回落为 `Core/Unspecified`。
+     断言基于**本次写入的唯一标记**而非文件总行数,避免被并行测试类写进同一目录的日志干扰。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Diagnostics/AppLog.cs` | 全文 139 行 | 新增 |
+  | `src/SmartDesktop.Core/Shell/ShellLog.cs` | 全文 88 行 | 删除 |
+  | `src/SmartDesktop.Core/Shell/KnownFolderService.cs` | 20 处调用 + using 段 | `ShellLog.*` → `AppLog.*(AppLogCategories.Shell, ...)` |
+  | `src/SmartDesktop.Core/Shell/ElevatedApplyRunner.cs` | 15 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/StartupService.cs` | 11 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ElevationService.cs` | 7 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/HealthService.cs` | 6 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ShellRefreshService.cs` | 5 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/PublicDesktopPathGuard.cs` | 1 处调用 + using 段 | 同上 |
+  | `src/SmartDesktop.Core/Shell/ShellNotifier.cs` | 1 处调用 + using 段 | 同上 |
+  | `tests/SmartDesktop.Core.Tests/Diagnostics/AppLogTests.cs` | 全文 171 行 | 新增 |
+- **回滚方式**:`git revert <本提交>`(会恢复 `Core/Shell/ShellLog.cs` 并还原 66 处调用),或丢弃分支 `feature/B-diagnostics`。
+  不涉及任何已冻结接口,`Core/Native/**` 与其他轨道文件均未改动。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **154 全绿**(基线 146 + 新增 8)。测试全程写临时目录,不触碰真实 `%LOCALAPPDATA%`。
+- **需 DOC 轨补**:9.5 的测试子目录表尚无 `Diagnostics` 行,应补
+  `| B | tests/SmartDesktop.Core.Tests/Diagnostics/ | SmartDesktop.Core.Tests.Diagnostics |`(B 轨已按该命名空间落地)。
+
+### [DOC] C 轨 C3 决策:ADR-16 已收工,7.3.1 相对路径回退本轮补完
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:C 轨两项待办的实际状态核查后:ADR-16 收敛(b07bebb + 76dda36)已完成并合入 main(bbf2be1),**不重做**;"扫描忽略 *.lock / *.corrupt-*"已被 `ShortcutScanner` 的扩展名过滤天然满足(.lnk 与 .url 之外的扩展名一律不收),**无需动作**;**7.3.1 相对路径两级回退仍未做** —— 且该项零依赖、改动极小,但会让工作目录下的相对目标被算错路径、可用快捷方式被误判为"已失效",污染 5.7 核验报告并可能诱发 6.3 批量误删,因此决定**本轮补完**,不等集成波。
+- **改动内容**:新建 `docs/wave2/C-TRACK-C3.md`,给出三件事(两级回退、`IsFolder` 判定基准修正、测试用例)与工程约束;并在同文件中记录另两项的"已完成/无需动作"结论。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `docs/wave2/C-TRACK-C3.md` | 新增 | C3 任务书与决策摘要 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或删除该文件。
+- **验证**:任务书中的判据与 DESIGN.md 7.3.1 步骤 3(含本轮补明的"a 不成立才走 b,两级都要求真实存在")一致;未引入新设计决策。
+
+---
+
+
 ### [E] 分支同步 main(09a7fbc)+ 清理重复的 ADR-017 草案
 
 - **提交**:与本条记录同一提交
@@ -83,6 +523,84 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 - **验证**:合并后 worktree 内 `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(App 56 + Core 141);`docs/adr/` 下仅一份 ADR-017;`DEVLOG.md` 冲突标记为 0。
 
 ---
+
+### [C] C2:删除 C 轨重复 COM 声明,改用 Core/Native 唯一声明(ADR-16)
+
+> **本条由 B 轨代做,分支 `feature/C2-native` 为草案,未经 C 轨确认前不推进 `main`。**
+> 文件归属仍是 C 轨(`Core/Shortcuts/**`),B 轨只做可行性验证与草案,最终由 C 轨/验收方决定是否采纳。
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C2-native`(基线 `feature/B-native` = `b07bebb`)
+- **改动原因**:ADR-16 决策 2 —— 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`,
+  改用 `Core/Native` 中的唯一声明,消除同一程序集内两份漂移的 `IShellLinkW` / `IPersistFile`
+  (C 轨那份方法返回 `void`,COM 失败以异常冒出,调用方无法显式判 HRESULT)。
+  完成后 DESIGN.md 8.5「同一程序集内不得出现第二份同名 COM 接口声明」才真正满足。
+- **改动内容**:
+  1. 删除 `Core/Shortcuts/Native/ShellLinkInterop.cs`(含 `ShellLinkIds`、`ShellLinkConstants` 与两份接口声明)。
+  2. `ShortcutParser` 改用 `ShellLinkInterop.CreateShellLink()` + `ComApartment`(不再自行
+     `Type.GetTypeFromCLSID` + `Activator.CreateInstance`),常量改取 `ShellConstants.StgmRead` / `SlgpRawPath`。
+  3. `IPersistFile.Load`、`GetPath` / `GetArguments` / `GetWorkingDirectory` / `GetDescription` /
+     `GetIconLocation` **全部显式判 HRESULT**,失败抛面向用户的中文 `InvalidOperationException`
+     (8.5:技术细节只写日志/异常内嵌 HRESULT 描述)。行为变化:损坏或非标准 .lnk 由「不可预期的
+     `COMException`」变为「可判定的失败」,`ReadString` 签名由 `Action` 改为 `Func<..., int>`。
+  4. `GetPath` 第三参数由 `IntPtr.Zero` 改为 `0`(对齐 `Core/Native` 的 `nint pfd` 签名)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shortcuts/Native/ShellLinkInterop.cs` | 全文 104 行 | 删除 |
+  | `src/SmartDesktop.Core/Shortcuts/ShortcutParser.cs` | L1-L4 | `using` 改 `SmartDesktop.Core.Native`,去掉不再需要的 `System.Runtime.InteropServices` |
+  | 同上 | L60-L67 | 改用 `ComApartment` + `CreateShellLink()`,`Load` 显式判 HRESULT |
+  | 同上 | L212-L221 | `ReadString` 改 `Func<StringBuilder,int,int>` 并判 HRESULT |
+  | 同上 | L224-L233 | `ReadIconLocation` 判 HRESULT |
+  | 同上 | 原 L206-L215 | 删除私有 `CreateShellLink()` |
+- **回滚方式**:`git revert <本提交>`,或直接丢弃分支 `feature/C2-native`。不涉及任何已冻结接口。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **146 全绿**(C 轨 `ShortcutParserTests` /
+  `ShortcutScannerTests` / `DesktopLinkSynchronizerTests` 均通过 —— 测试用 `LnkFixture`(WScript.Shell)
+  造 .lnk,不依赖被删除的声明)。程序集内 `IShellLinkW` / `IPersistFile` 声明各只剩 1 处。
+
+### [B] B2:原生互操作层收敛到 Core/Native(ADR-16)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-native`(基线 `main` = `6ef7061`)
+- **改动原因**:B 轨验收阻塞项 1 —— DESIGN.md 8.5 现要求所有 P/Invoke 与 COM 声明集中在
+  `SmartDesktop.Core/Native/`,且**同一程序集内不得出现第二份同名 COM 接口声明**;
+  B 轨原实现放在 `Core/Shell/Native/`,与 C 轨的 `Core/Shortcuts/Native/ShellLinkInterop.cs`
+  构成两份漂移的 `IShellLinkW` / `IPersistFile`。按 ADR-16 的分工,本条只做 **B2**
+  (迁移 + 收敛声明),**C2**(删除 C 轨那份、改用唯一声明)由 C 轨执行。
+- **改动内容**:
+  1. `Core/Shell/Native/*` 整体 `git mv` 到 `Core/Native/*`,命名空间
+     `SmartDesktop.Core.Shell.Native` → `SmartDesktop.Core.Native`;B 轨 7 个实现文件同步改 `using`。
+  2. `IShellLinkW.GetPath` 第三参数由 `out Win32FindDataW` 改为 `nint pfd`(调用方传 `0`)。
+     原签名无法传 NULL,而 MSDN 允许 `pfd` 为 NULL,C 轨解析路径正需要传 NULL;
+     随之删除无人使用的 `Win32FindDataW` 结构体(592 字节,误用风险大于保留价值)。
+  3. `GetHotkey` / `SetHotkey` 的 `short` 改为 `ushort`(MSDN 签名是 `WORD`,原声明与 C 轨声明漂移)。
+  4. `IPersistFile.GetClassID` 由 `void` 改为 `[PreserveSig] int`(ADR-16:COM 方法一律返回 HRESULT,
+     由调用方显式判负,不依赖运行时隐式异常转换)。
+  5. `ShellConstants` 补 `SlgpRawPath`(C 轨解析需要),供 C2 直接复用,不必再自带常量类。
+  6. 新增 `tests/.../Shell/ShellLinkInteropTests.cs`:5 个用例,在**临时目录**内做 .lnk 往返,
+     覆盖上面第 2/3/4 点的封送正确性(含 `pfd=0`、热键 `0xFFFF` 的 WORD 语义、`Load` 失败返回 HRESULT)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Native/KnownFolderIds.cs` | 全文 | 自 `Shell/Native/` 迁入,改命名空间 |
+  | `src/SmartDesktop.Core/Native/ShellConstants.cs` | L146-L152 | 迁入 + 新增 `SlgpRawPath` |
+  | `src/SmartDesktop.Core/Native/ShellHResult.cs` | L3 | 迁入,改命名空间 |
+  | `src/SmartDesktop.Core/Native/ShellLinkInterop.cs` | L50 | `GetPath` 第三参数改 `nint pfd` |
+  | 同上 | L111 / L117 | `GetHotkey` / `SetHotkey` 改 `ushort` |
+  | 同上 | L180 | `GetClassID` 改 `[PreserveSig] int` |
+  | 同上 | 原 L214-L255 | 删除 `Win32FindDataW` 结构体 |
+  | `src/SmartDesktop.Core/Native/ShellNativeMethods.cs` | L6 | 迁入 + 注释路径改为 `Core/Native/` |
+  | `src/SmartDesktop.Core/Shell/{ElevatedApplyRunner,ElevationService,KnownFolderService,ShellLog,ShellNotifier,ShellRefreshService}.cs` | 各 L2-L7 | `using` 改 `SmartDesktop.Core.Native` |
+  | `src/SmartDesktop.Core/Shell/StartupService.cs` | L202 | `GetPath(..., out _, ...)` → `GetPath(..., 0, ...)` |
+  | `tests/SmartDesktop.Core.Tests/Shell/ShellLinkInteropTests.cs` | 全文 161 行 | 新增 |
+- **回滚方式**:`git revert <本提交>`(目录移动是 `git mv`,revert 会还原为 `Core/Shell/Native/`);
+  或直接丢弃分支 `feature/B-native`。本提交不触碰任何已冻结接口与 C 轨文件。
+- **验证**:`dotnet build` 0 错 0 警告;`dotnet test` **146 全绿**(迁移前基线 141 + 新增 5)。
+  新增用例真机创建 `ShellLink` COM 对象,但只读写 `%TEMP%\smartdesktop-tests\<guid>` 下的 .lnk,
+  不触碰真实桌面、启动文件夹与注册表。
+- **未做(需 C 轨执行 C2)**:`Core/Shortcuts/Native/ShellLinkInterop.cs` 仍在,C 轨的 `ShortcutParser`
+  仍用 `void` 版声明(失败以异常冒出)。删除该文件并改用 `Core/Native` 唯一声明后,
+  8.5「同一程序集不得出现第二份同名 COM 接口」才真正满足。
 
 ### [DOC] D 轨任务书下发
 

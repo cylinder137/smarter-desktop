@@ -1,3 +1,5 @@
+using SmartDesktop.Core.Diagnostics;
+
 namespace SmartDesktop.Core.Shell;
 
 /// <summary>
@@ -147,7 +149,7 @@ internal static class PublicDesktopPathGuard
         }
         catch (Exception ex)
         {
-            ShellLog.Error($"检查重解析点失败：{fullPath}", ex);
+            AppLog.Error(AppLogCategories.Shell, $"检查重解析点失败：{fullPath}", ex);
             return true; // 校验本身失败时按拒绝处理
         }
     }

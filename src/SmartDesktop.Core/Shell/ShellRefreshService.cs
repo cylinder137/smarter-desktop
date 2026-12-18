@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using SmartDesktop.Core.Contracts;
-using SmartDesktop.Core.Shell.Native;
+using SmartDesktop.Core.Diagnostics;
+using SmartDesktop.Core.Native;
 
 namespace SmartDesktop.Core.Shell;
 
@@ -34,7 +35,7 @@ public sealed class ShellRefreshService : IShellRefreshService
     {
         if (string.IsNullOrWhiteSpace(path))
         {
-            ShellLog.Warn("NotifyPathChanged 收到空路径，已忽略。");
+            AppLog.Warn(AppLogCategories.Shell, "NotifyPathChanged 收到空路径，已忽略。");
             return;
         }
 
@@ -47,18 +48,18 @@ public sealed class ShellRefreshService : IShellRefreshService
         ShellNotifier.NotifyAssociationsChanged();
         bool broadcast = ShellNotifier.BroadcastShellStateChanged();
 
-        ShellLog.Info($"Shell 刷新完成（SHCNE_ASSOCCHANGED + WM_SETTINGCHANGE 广播完成={broadcast}）。");
+        AppLog.Info(AppLogCategories.Shell, $"Shell 刷新完成（SHCNE_ASSOCCHANGED + WM_SETTINGCHANGE 广播完成={broadcast}）。");
     }
 
     /// <inheritdoc/>
     public bool ForceRefresh()
     {
-        ShellLog.Intent("ForceRefresh", "向桌面图标列表窗口投递 F5（不重启 explorer.exe）");
+        AppLog.Intent(AppLogCategories.Shell, "ForceRefresh", "向桌面图标列表窗口投递 F5（不重启 explorer.exe）");
 
         nint listViewHost = FindDesktopListViewHost();
         if (listViewHost == 0)
         {
-            ShellLog.Warn("ForceRefresh 未找到 SHELLDLL_DefView 窗口，放弃（用户可手动按 F5）。");
+            AppLog.Warn(AppLogCategories.Shell, "ForceRefresh 未找到 SHELLDLL_DefView 窗口，放弃（用户可手动按 F5）。");
             return false;
         }
 
@@ -75,7 +76,7 @@ public sealed class ShellRefreshService : IShellRefreshService
             0);
 
         bool posted = down || up;
-        ShellLog.Info($"ForceRefresh 投递 F5 完成：down={down} up={up}");
+        AppLog.Info(AppLogCategories.Shell, $"ForceRefresh 投递 F5 完成：down={down} up={up}");
 
         return posted;
     }

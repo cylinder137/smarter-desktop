@@ -55,6 +55,9 @@
 | ADR-15 | 提权 payload 增加目标目录与目标白名单 | 7.6 公共桌面普通文件迁往 files 现有 payload 表达不了 | 已定 |
 | ADR-16 | 原生互操作层统一到 `Core/Native/**`,由 B 轨维护 | B/C 两轨各写了一份 IShellLinkW 声明,vtable 与 HRESULT 语义已漂移,违反 8.5 集中约定 | 已定 |
 | ADR-17 | E 轨暴露的 8 处契约缺口全部受理,契约面 v1 → v2 | v1 的 11 个接口覆盖不到界面所需的写入能力;v1 签名不变,只增接口与成员 | 已定 |
+| ADR-18 | 契约面 v2 冻结:G1 ~ G5 逐条定稿 | ADR-017 只受理缺口未冻结签名,9.2 要求「提出 → 通知 → 冻结新版本」 | 已定 |
+| ADR-19 | 新增提权 op `restoreToPublicDesktop` | 7.5 规定新增 op 必须单独走 ADR;ADR-17 的 G6 授权「放回公共桌面」 | 已定 |
+| ADR-20 | 删除桌面时,切换当前桌面**前置**到所有变更动作之前 | 备份会往 links 写副本、归档会把普通文件移出待删桌面,两者都是变更动作;若它们先执行而切换失败,待删桌面已被改动,「中止删除」名不副实。前置后切换失败时待删桌面零改动,无需回滚 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -200,6 +203,7 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
       "iconPath": null,
       "removed": false,
       "isBroken": false,
+      "isCommon": false,
       "addedAt": "2026-12-18T07:50:00Z",
       "lastSeenAt": "2026-12-18T08:00:00Z",
       "sourcePaths": [
@@ -220,6 +224,7 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 | `fileName` | 在 links 目录内的实际文件名。不同目标同名时追加父目录名,如 `chrome (Google).lnk` |
 | `removed` | 用户在链接库中手动移除的标记。为 true 时,"更新链接库"不再把该目标的副本回填进 links(见 7.2.4) |
 | `isBroken` | 上次可达性核验的目标不可达。**仅标记,不自动删除** |
+| `isCommon` | 通用项标记:为 true 表示「所有人都能看到的桌面图标」(仍留在公共桌面)。旧数据缺该字段时按 false 读取 |
 | `sourcePaths` | 本次扫描发现该目标的全部位置,用于 UI 展示"来自哪里"与冲突提示 |
 
 ### 3.3 desktops.json
@@ -266,8 +271,13 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
   "systemDefaultDesktopPath": "C:\\Users\\Administrator\\Desktop",
   "autoStartEnabled": true,
   "fallbackToOriginalDesktop": true,
+  "restoreLastDesktopOnStartup": false,
+  "theme": "System",
+  "uiLanguage": "zh-CN",
+  "startupDelaySeconds": 0,
   "floatingBall": {
     "position": "BottomRight",
+    "placement": null,
     "offsetX": 24,
     "offsetY": 24,
     "autoHideOnIdle": false,
@@ -282,6 +292,9 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 - `systemDefaultDesktopPath`:**系统默认桌面路径**,取 `%USERPROFILE%\Desktop`,**不随用户既有的桌面重定向而变**。"恢复系统默认桌面"与卸载还原(AC-06)只用它;若用户在装本程序前就已重定向过桌面,卸载后必须退到真正的系统默认,而不是他重定向到的目录(ADR-14)。
 - **本地状态指针**:`%LOCALAPPDATA%\SmartDesktop\state.json` 镜像上述关键字段(仓库盘掉线时 R-01 的回退依据,ADR-14)。`settings.json` 仍是权威源,指针只是离线备份。这是"恢复系统默认桌面"的唯一可靠依据——切换之后再读 `Environment.GetFolderPath(SpecialFolder.DesktopDirectory)` 只会拿到新路径。
 - `fallbackToOriginalDesktop`:健康检查发现仓库盘不可用时是否自动回退(默认开)。
+- `restoreLastDesktopOnStartup`:启动时自动切换到上次桌面(6.4 通用组),默认关闭。
+- `theme` / `uiLanguage` / `startupDelaySeconds`:主题(跟随系统 / 浅色 / 深色)、界面语言、开机后悬浮球延迟出现的秒数(ADR-13)。
+- `floatingBall.placement`:用户手动摆放后的位置(所在显示器 + 相对百分比),为 null 时用默认停靠位置(5.2)。
 
 ### 3.5 存储约定
 
@@ -420,15 +433,20 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 
 ### 5.6 删除桌面的备份与归档流程
 
-删除一个【桌面】(文件仓库除外)时:
+删除一个【桌面】(文件仓库除外)时,按下列顺序执行:
 
-1. **备份**:遍历该桌面目录内所有 .lnk,确保 links 中存在对应副本;缺失则补入(记录来源路径)。
-2. **询问**:弹窗"是否保留这个桌面里的文件?"
+1. **只读校验**:确认待删桌面存在且不是文件仓库(`files`);若删的是当前桌面,确认存在可切换的备用桌面——不存在则中止删除,原桌面与设置均不改动。
+2. **切换**(仅当删的是当前桌面;ADR-20):先切换到默认桌面(若默认桌面被删则切换到第一个剩余桌面),并确认切换成功。**切换之前不做任何变更动作**——切换失败时待删桌面的目录、文件、links、JSON 条目与 `currentDesktopId` 均零改动,无需回滚。
+3. **备份**:遍历该桌面目录内所有 .lnk,确保 links 中存在对应副本;缺失则补入(记录来源路径)。备份不全则中止删除(AC-05 要求删除后全部 .lnk 可在 links 中找到)。
+4. **询问**:弹窗"是否保留这个桌面里的文件?"
    - **保留**:在 `<root>\files` 下新建与桌面**同名**的文件夹(已存在则追加时间戳后缀,如 `工作桌面 (20261218-160500)`),把该桌面目录下所有**非快捷方式**文件移动进去;然后删除桌面文件夹与 desktops.json 条目。
    - **不保留**:完成 .lnk 备份后,直接删除整个桌面文件夹与 JSON 条目。
-3. 删除的链接清单项:从该桌面清单移除即可,**链接库条目保留**(其他桌面可能仍在用)。
-4. 删除的是当前桌面 → 切换到默认桌面(若默认桌面被删则切换到第一个剩余桌面)。
-5. 全程不触碰 `files` 内的内容,除非用户显式进入文件仓库操作。
+5. 删除的链接清单项:从该桌面清单移除即可,**链接库条目保留**(其他桌面可能仍在用)。
+6. **失败中止**:第 3~5 步任一步失败即中止删除,待删桌面目录与 JSON 条目保留;归档有失败项时绝不删除桌面文件夹,否则丢数据。此时当前桌面已切到备用桌面——这是有效且安全的状态,异常消息须写明。
+7. 删除 JSON 条目前必须**重新读取** desktops.json / settings:切换动作已改写 `currentDesktopId`,用删除前的旧快照覆盖会把刚切换成功的当前桌面改回被删桌面。
+8. 全程不触碰 `files` 内的内容,除非用户显式进入文件仓库操作。
+
+> 步骤编号按 ADR-20 重排(切换由原第 4 步前置为第 2 步)。实现侧引用旧步骤号的注释须同步更新。
 
 ### 5.7 更新链接库 + 可达性核验
 
@@ -635,8 +653,9 @@ else:
 
 - 公共桌面目录 `C:\Users\Public\Desktop` 对普通用户**只读**,删除 / 移动其中文件需要管理员权限。
 - 提权实现:同一 exe 以 `--elevated-apply <payloadPath>` 重新启动并使用 `runas` 动词。
-  - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`。`op` 取值见 `ElevationOperationKinds`,新增取值必须走 ADR(ADR-15 已批准新增 `moveToFile` 与可选 `targetDirectory`)。
+  - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`。`op` 取值见 `ElevationOperationKinds`,新增取值必须走 ADR(ADR-15 已批准新增 `moveToFile` 与可选 `targetDirectory`;ADR-19 已批准新增 `restoreToPublicDesktop`:源必须落在仓库白名单根下,目标固定为公共桌面目录,**不接受** `targetDirectory`)。
 - **目标白名单不来自 payload**:子进程从本地状态指针(ADR-14)读取仓库根目录,只允许目标落在 `<root>\files` 或 `<root>\links` 之下;payload 自带的 `targetDirectory` 必须落在该白名单内,否则拒绝(ADR-15)。
+- **两类 op 的校验方向不同**:从公共桌面**移出**(`moveToLibrary` / `moveToFile`)的源必须在公共桌面目录内;向公共桌面**写入**(`restoreToPublicDesktop`)的源必须在仓库白名单根内、目标固定为公共桌面目录,不得由 payload 指定(ADR-19)。
   - 子进程执行后写入 `payloadPath + ".result"`,父进程轮询读取并提示每项成功 / 失败。
   - 子进程必须做**参数校验**:只允许操作 payload 中明确列出的路径,且必须位于公共桌面目录内,防止被利用为任意文件提权工具。
 - 失败处理:某项失败(如文件被占用)→ 保留该项在公共桌面,报告给用户,不阻断其余项。
@@ -814,7 +833,7 @@ public interface ISettingsStore
 
 **组合根(ADR-11)**:App 获取实现的唯一合法路径是 Core 提供的组合根(位于 `Core/Composition/**`,由 A 轨在 Wave 2 收口时产出)。App 允许引用 Contracts 接口与该组合根,**不得**直接 `new` 或引用其他实现类。
 
-**契约面 v2(ADR-17)**:v1 的 11 个接口签名**保持不变**(只增不改),由 ADR-17 增补 —— 新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 轨实现);`IDesktopService` 增加清单写入成员 `SetShortcutIds` / `AddShortcut`(D 轨实现);`LibraryItem` 增 `isCommon` 字段(A2 轨同步 3.2)。签名草案与逐条裁决见 `docs/adr/ADR-017-e-track-contract-gaps.md`,真实契约文件由 A2 轨按草案产出后冻结为 Contracts v2。
+**契约面 v2(ADR-17 / ADR-18)**:v1 的 11 个接口签名**保持不变**(只增不改),由 ADR-17 受理缺口、ADR-18 冻结签名 —— 新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 轨实现);`IDesktopService` 增加清单写入成员 `SetShortcutIds` / `AddShortcuts`(D 轨实现,订正见 ADR-18 §3);`LibraryItem` 增 `isCommon` 字段(A2 轨同步 3.2)。**最终签名以 ADR-18 为准**,真实契约文件由 A2 轨按 ADR-18 产出后冻结为 Contracts v2;G6 的新提权 op 见 ADR-19。
 
 ### 8.5 Shell 互操作层约定
 
@@ -881,8 +900,8 @@ winget install JRSoftware.InnoSetup
 | 轨道 | 负责文件 | 交付物 | 验收 |
 | --- | --- | --- | --- |
 | **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
-| **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录(ADR-15)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露契约接口)、**契约面 v2 文件与 `IRepositoryInitializer`(ADR-17)** | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
-| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程;**`IWindowStyleService` 实现(ADR-17)** | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录与 `moveToFile`(ADR-15)、`restoreToPublicDesktop` op 常量(ADR-19)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露契约接口)、**契约面 v2 四个契约文件与 `IRepositoryInitializer` 实现(ADR-17 / ADR-18)** | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
+| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程;**`IWindowStyleService` 实现(ADR-17)** | 真机验证:**切桌面后图标立即刷新 已通过(2026-12-18,验收方代跑 + 用户肉眼确认)**;提权子进程能删公共项(**待 UAC 交互**,需用户在场确认) |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告;**`ILibraryItemEditor` 实现(ADR-17)** | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** 与清单写入能力(ADR-17) | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
@@ -920,7 +939,7 @@ Core 侧**共用一个测试项目** `tests/SmartDesktop.Core.Tests`(不按轨�
 | 轨道 | 测试文件位置 | 命名空间 |
 | --- | --- | --- |
 | A | `tests/SmartDesktop.Core.Tests/Storage/`、`/Models/`;现有根级文件(`JsonStoreTests.cs` 等)与 `TempDirectory.cs` 归 A 轨 | `SmartDesktop.Core.Tests` |
-| B | `tests/SmartDesktop.Core.Tests/Shell/` | `SmartDesktop.Core.Tests.Shell` |
+| B | `tests/SmartDesktop.Core.Tests/Shell/`、`/Diagnostics/` | `SmartDesktop.Core.Tests.Shell` / `.Diagnostics` |
 | C | `tests/SmartDesktop.Core.Tests/Shortcuts/`、`/Sync/` | `SmartDesktop.Core.Tests.Shortcuts` / `.Sync` |
 | D | `tests/SmartDesktop.Core.Tests/Migration/`、`/Desktops/` | `SmartDesktop.Core.Tests.Migration` / `.Desktops` |
 | E | `tests/SmartDesktop.App.Tests/**`(**独立项目**,假实现也放这里) | `SmartDesktop.App.Tests` |

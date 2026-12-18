@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-namespace SmartDesktop.Core.Shell.Native;
+namespace SmartDesktop.Core.Native;
 
 /// <summary>
-/// Shell 互操作的 P/Invoke 声明（DESIGN.md 8.5：全部集中在 <c>Core/Shell/Native/</c>）。
+/// Shell 互操作的 P/Invoke 声明（DESIGN.md 8.5：全部集中在 <c>Core/Native/</c>）。
 /// </summary>
 /// <remarks>
 /// <para>
