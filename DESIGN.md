@@ -53,6 +53,7 @@
 | ADR-13 | `AppSettings` 补齐 6.4 的主题/界面语言/开机延迟三项字段 | 设置页需要落盘字段,避免 E 轨硬编码 | 已定 |
 | ADR-14 | 本地状态指针 `%LOCALAPPDATA%\SmartDesktop\state.json` + 独立字段 `systemDefaultDesktopPath` | R-01:仓库盘掉线读不到 settings 则无法回退;"恢复系统默认桌面"不能退到用户既有重定向 | 已定 |
 | ADR-15 | 提权 payload 增加目标目录与目标白名单 | 7.6 公共桌面普通文件迁往 files 现有 payload 表达不了 | 已定 |
+| ADR-16 | 原生互操作层统一到 `Core/Native/**`,由 B 轨维护 | B/C 两轨各写了一份 IShellLinkW 声明,vtable 与 HRESULT 语义已漂移,违反 8.5 集中约定 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -592,9 +593,9 @@ for each 条目 in 清单:
 1. 取 TargetPath;为空 → 视为"无目标",该 .lnk 单独以文件名参与去重
 2. 展开环境变量 %VAR%
 3. 若为相对路径:
-     a. 先相对 WorkingDirectory 解析
-     b. 再相对 .lnk 所在目录解析
-     c. 都不成立则保持相对原样,标记为"相对路径"
+     a. 先相对 WorkingDirectory 解析(**解析结果必须真实存在**,否则走 b)
+     b. 再相对 .lnk 所在目录解析(**必须真实存在**)
+     c. 两级都不成立则保持相对原样,标记为"相对路径"
 4. 展开 shell: 前缀 → 通过 SHGetKnownFolderPath 取对应已知文件夹的绝对路径
 5. 规范分隔符、去掉尾部反斜杠、"C:" 与 "C:\" 视为同一形式
 6. 转小写作为 normalizedTarget(Windows 路径大小写不敏感)
@@ -814,9 +815,9 @@ public interface ISettingsStore
 
 ### 8.5 Shell 互操作层约定
 
-- 所有 P/Invoke 集中在 `SmartDesktop.Core/Shell/Native/`,每个 class 顶部注明对应的 MSDN 文档链接与最小支持版本。
+- 所有 P/Invoke 与 COM 声明集中在共享原生层 `SmartDesktop.Core/Native/`(ADR-16;B 轨维护,C/D/E 轨只读依赖),每个 class 顶部注明对应的 MSDN 文档链接与最小支持版本。**同一程序集内不得出现第二份同名 COM 接口声明**。
 - 使用源生成互操作(`LibraryImport`)而非 DllImport,便于 AOT 与裁剪分析。
-- COM 互操作(IShellLinkW)使用 `ComImport` 显式声明,不使用动态 late-binding,以获得可预测的内存行为。
+- COM 互操作(IShellLinkW)使用 `ComImport` 显式声明,不使用动态 late-binding,以获得可预测的内存行为。COM 方法**一律返回 `int` HRESULT** 并由调用方显式判负(ADR-16),不依赖运行时的隐式异常转换;
 - 错误处理:所有 HRESULT 必须检查,错误信息转成面向用户的中文文案,技术细节只写日志。
 - 常量集中定义(`ShellConstants`),禁止魔法数字。
 
@@ -878,7 +879,7 @@ winget install JRSoftware.InnoSetup
 | --- | --- | --- | --- |
 | **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
 | **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录(ADR-15)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露 11 个契约接口) | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
-| **B Shell 互操作** | `Core/Shell/**`、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程 | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告 | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |

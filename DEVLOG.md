@@ -62,6 +62,29 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [DOC] C 轨验收后续:ADR-16 原生互操作层收敛、7.3.1 相对路径回退语义澄清
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/DOC-wave3`(独立 worktree 提交)
+- **改动原因**:C 轨交付(`1b743f8`)验收通过,但发现两处需在下一波修正的问题,先落文档:
+  1. **重复的 COM 声明**:B 轨 `Core/Shell/Native/ShellLinkInterop.cs` 与 C 轨 `Core/Shortcuts/Native/ShellLinkInterop.cs` 各声明了一份 `IShellLinkW`/`IPersistFile`,vtable 顺序与返回语义已漂移(HRESULT vs void),违反 8.5 集中约定,且 C 侧无法检查 HRESULT。
+  2. **7.3.1 相对路径回退**:文档写的是"先工作目录、再 .lnk 目录"两级回退,C 的实现是"有工作目录就用工作目录,否则用 .lnk 目录"的二选一,工作目录下的相对路径不存在时不会回退,会把可达目标误判为失效。
+- **改动内容**:新增 ADR-16;0.3 台账登记;8.5 把互操作层位置改为共享的 `Core/Native/**` 并补"同一程序集内不得出现第二份同名 COM 接口声明"与"COM 方法一律返回 int HRESULT";9.1 轨道表 B 轨增列 `Core/Native/**`;7.3.1 步骤 3 补明"a 不成立才走 b,两级都要求真实存在"。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L56 | 0.3 台账新增 ADR-16 行 |
+  | `DESIGN.md` | 8.5 节 | P/Invoke 集中位置改为 `Core/Native/**`;补 COM HRESULT 约定 |
+  | `DESIGN.md` | 9.1 轨道表 | B 轨行增列 `Core/Native/**` |
+  | `DESIGN.md` | 7.3.1 步骤 3 | 补明相对路径两级回退的判定条件 |
+  | `docs/adr/ADR-016-native-interop-layer.md` | 新增 | 共享原生互操作层决策 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表逐处还原;ADR-016 文件可删除。
+- **验证**:全文检索 ADR-16 在 0.3 台账、8.5、9.1 与 `docs/adr/` 四处一致;8.5 与 9.1 对互操作层路径的表述统一为 `Core/Native/**`;本次未触碰任何代码。
+
+---
+
+
 ### [B] Shell 互操作层:KnownFolder 读写 / 两级刷新 / 自启 / 提权子进程 / 健康检查
 
 - **提交**:与本条记录同一提交
