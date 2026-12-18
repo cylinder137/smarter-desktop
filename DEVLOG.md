@@ -62,6 +62,29 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 合入 main 并推送 origin(main 首次拥有 App UI 与 App.Tests)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent` → `main`(main worktree 内 `git merge --ff-only`,无合并提交)
+- **改动原因**:E 轨两条分支收敛完成(`d67c5f8` + `43984d9`)后,`main` 此前只有 App 骨架、**没有 `tests/SmartDesktop.App.Tests`**,不是可打包基线;经授权合入并推送。
+- **改动内容**:
+  1. `main` 由 `66b643a` **fast-forward** 到本提交,一次性带上 WPF-UI 外观、对话框校验修复、向导死锁修复、提权入口接线、卸载还原三件套。
+  2. 删除已完全包含的 `feature/E-ui`(尖端 `afbc8a5`)及其 worktree `Temp\sd-eui-wt`;E 轨自此只有 `feature/E-ui-fluent` 一条分支。
+  3. 推送 `origin/main`:`e3e3d3c` → 本提交(此前 `main` 已领先 `origin/main` 15 个提交,本次一并推送)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 记录合入 main、删分支、推送 |
+- **回滚方式**:`git revert <本提交>`(仅撤销本条记录);若要把 `main` 整体退回合并前需 `git reset --hard 66b643a` + force push,**慎用,会影响已推送的远端历史**。
+- **验证**:main worktree 内 `dotnet build` **0 错误 0 警告**;`dotnet test` **App 78 通过 / Core 270 通过,均 0 失败**;`git push origin main` 成功,远端 `origin/main` 与本地 `main` 同为尖端。
+- **注意事项**:
+  1. **main 仍不是可打包基线**:C 轨 `ILibraryItemEditor` 未交付,main 的组合根仍会抛「图标仓库治理这项能力还没装上」。
+  2. 真机验收仍缺:端到端(初始化 + 切换 + 删除)、卸载还原 / 路径打印 / `--exit` 真机、100% / 150% DPI、Mica 观感。
+  3. 共享工作区仍停在过期的 `feature/C-sync` 且有未跟踪文件,**不要从它开 F 轨**;C 轨真实交付在 `feature/C-sync-editor`。
+
+---
+
+
 ### [E] 二次收敛:并入 E-ui 的卸载还原三件套(afbc8a5)
 
 - **提交**:与本条记录同一提交
