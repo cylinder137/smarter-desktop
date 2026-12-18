@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    SmartDesktop 全局编译约定（DESIGN.md 8.2 / 8.8）。
+    只放"所有项目都必须一致"的项；单项目特有设置写在各自 csproj 里。
+  -->
+  <PropertyGroup>
+    <LangVersion>14</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+
+</Project>

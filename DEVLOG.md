@@ -62,6 +62,149 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [A] 解决方案骨架 + Contracts 冻结 + 数据模型与 JSON 原子存储
+
+- **提交**：未提交（与本条记录同一提交）
+- **分支**：`feature/A-model`
+- **改动原因**：DESIGN.md 9.2「接口先行」要求 A 轨道先产出并冻结 Contracts，作为 Wave 2 启动信号；第 3 章规定了三份 JSON 的数据模型与存储约定（UTF-8 无 BOM、LF、临时文件 + 原子替换、写入串行化、schema 迁移预留）；8.2 / 8.3 / 8.4 规定了技术栈、解决方案结构与接口契约。
+- **改动内容**：
+  1. 建解决方案骨架：`SmartDesktop.sln`（经典 sln 格式）+ Core（类库，不引用 WPF）+ App（WPF 空壳）+ Core.Tests（xUnit）。
+  2. 按 8.4 节**逐字**产出 11 个契约接口到 `Core/Contracts/`（签名未做任何增删，含 `out string? error` 等可空标注），并产出接口涉及的全部 DTO 到 `Core/Models/`。
+  3. 实现第 3 章的数据模型：三份 JSON 的文档根（`LinkLibraryDocument` / `DesktopCatalogDocument` / `AppSettings`）与全部条目模型，JSON 键名用 `[JsonPropertyName]` 显式标注，落盘格式与 3.2 / 3.3 / 3.4 示例一致。
+  4. 实现 `IJsonStore` / `JsonStore`：UTF-8 无 BOM + LF、临时文件 + `File.Replace` 原子替换（失败保留 `.bak`）、损坏文件隔离为 `.corrupt-<UTC 时间戳>` 并尝试从 `.bak` 恢复、进程内按路径共享 `SemaphoreSlim` + 跨进程 `<path>.lock`（`FileShare.None`）串行化。
+  5. 实现 `ISchemaMigrator` / `SchemaMigratorChain`：当前仅版本 1，链为空；预留逐级升级接口，缺级或版本过新时返回 `UnsupportedVersion` 且不改写用户文件。
+  6. 附带实现 `SettingsStore`（`ISettingsStore` 的默认实现），使 E 轨道可直接使用设置读写。
+  7. 补齐仓库基础设施：`Directory.Build.props`（LangVersion 14 / Nullable / ImplicitUsings）、`.editorconfig`、`.gitignore`、`.gitattributes`（代码统一 LF，`.sln` 保持 CRLF）。
+- **涉及文件**：
+
+  仓库基础设施（新增）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `SmartDesktop.sln` | 新增，共 71 行 | 解决方案，含三个项目 |
+  | `Directory.Build.props` | 新增，共 13 行 | 全局 LangVersion 14 / Nullable enable / ImplicitUsings |
+  | `.editorconfig` | 新增，共 18 行 | 4 空格、UTF-8、LF（`.sln` 例外为 CRLF） |
+  | `.gitignore` | 新增，共 14 行 | 忽略 bin/obj/.vs/TestResults 等 |
+  | `.gitattributes` | 新增，共 6 行 | 代码与文档统一 LF，`.sln` 保持 CRLF |
+
+  项目文件（新增）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/SmartDesktop.Core.csproj` | 新增，共 16 行 | net10.0-windows 类库，开启 XML 文档文件 |
+  | `src/SmartDesktop.App/SmartDesktop.App.csproj` | 新增，共 15 行 | net10.0-windows + UseWPF，引用 Core |
+  | `tests/SmartDesktop.Core.Tests/SmartDesktop.Core.Tests.csproj` | 新增，共 26 行 | xUnit 2.9.3 + Test SDK，仅测试项目引入 |
+
+  App 空壳（新增，E 轨道将替换 `App/**` 内容）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/App.xaml` | 新增，共 8 行 | 应用入口 |
+  | `src/SmartDesktop.App/App.xaml.cs` | 新增，共 15 行 | 空壳 Code-Behind，无 P/Invoke |
+  | `src/SmartDesktop.App/MainWindow.xaml` | 新增，共 8 行 | 空窗口 |
+  | `src/SmartDesktop.App/MainWindow.xaml.cs` | 新增，共 15 行 | 空壳 Code-Behind |
+  | `src/SmartDesktop.App/AssemblyInfo.cs` | 新增，共 6 行 | WPF ThemeInfo |
+
+  Contracts（新增，11 个接口，签名与 8.4 逐字一致）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Contracts/IKnownFolderService.cs` | 新增，共 27 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IShellRefreshService.cs` | 新增，共 23 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IShortcutParser.cs` | 新增，共 31 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IShortcutScanner.cs` | 新增，共 20 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/ILibraryService.cs` | 新增，共 41 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IDesktopService.cs` | 新增，共 40 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IFileMigrationService.cs` | 新增，共 28 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IStartupService.cs` | 新增，共 23 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IHealthService.cs` | 新增，共 23 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/IElevationService.cs` | 新增，共 21 行 | 8.4 接口 |
+  | `src/SmartDesktop.Core/Contracts/ISettingsStore.cs` | 新增，共 24 行 | 8.4 接口 |
+
+  Models（新增，DTO 与 JSON 文档模型）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Models/SchemaVersions.cs` | 新增，共 14 行 | 当前 schema 版本 = 1 |
+  | `src/SmartDesktop.Core/Models/ISchemaVersioned.cs` | 新增，共 14 行 | 带 schemaVersion 的文档根 |
+  | `src/SmartDesktop.Core/Models/LibraryItem.cs` | 新增，共 73 行 | links.json 条目（3.2） |
+  | `src/SmartDesktop.Core/Models/LinkLibraryDocument.cs` | 新增，共 21 行 | links.json 文档根 |
+  | `src/SmartDesktop.Core/Models/DesktopKind.cs` | 新增，共 13 行 | Normal / Files |
+  | `src/SmartDesktop.Core/Models/DesktopDefinition.cs` | 新增，共 40 行 | desktops.json 条目（3.3） |
+  | `src/SmartDesktop.Core/Models/DesktopCatalogDocument.cs` | 新增，共 24 行 | desktops.json 文档根 |
+  | `src/SmartDesktop.Core/Models/AppSettings.cs` | 新增，共 53 行 | settings.json 文档根（3.4） |
+  | `src/SmartDesktop.Core/Models/FloatingBallSettings.cs` | 新增，共 29 行 | floatingBall 节点 |
+  | `src/SmartDesktop.Core/Models/FloatingBallPosition.cs` | 新增，共 23 行 | 停靠位置枚举 |
+  | `src/SmartDesktop.Core/Models/ShortcutInfo.cs` | 新增，共 36 行 | .lnk 解析结果 |
+  | `src/SmartDesktop.Core/Models/ShortcutKind.cs` | 新增，共 18 行 | Lnk / Url |
+  | `src/SmartDesktop.Core/Models/ShortcutHit.cs` | 新增，共 28 行 | 扫描命中 |
+  | `src/SmartDesktop.Core/Models/ReachabilityStatus.cs` | 新增，共 19 行 | 可达性四态 |
+  | `src/SmartDesktop.Core/Models/Reachability.cs` | 新增，共 63 行 | 可达性结果 + 工厂方法 |
+  | `src/SmartDesktop.Core/Models/ReachabilityAuditItem.cs` | 新增，共 22 行 | 核验单条 |
+  | `src/SmartDesktop.Core/Models/ReachabilityAudit.cs` | 新增，共 48 行 | 核验汇总 |
+  | `src/SmartDesktop.Core/Models/LinkUpdateReport.cs` | 新增，共 57 行 | 更新报告 |
+  | `src/SmartDesktop.Core/Models/IgnoredShortcutEntry.cs` | 新增，共 23 行 | removed 条目重新出现 |
+  | `src/SmartDesktop.Core/Models/MigrationItemKind.cs` | 新增，共 16 行 | File / Directory / NetworkShortcut |
+  | `src/SmartDesktop.Core/Models/MigrationPlanItem.cs` | 新增，共 37 行 | 计划项（Selected 可写） |
+  | `src/SmartDesktop.Core/Models/MigrationPlan.cs` | 新增，共 36 行 | 迁移计划 |
+  | `src/SmartDesktop.Core/Models/MigrationStatus.cs` | 新增，共 16 行 | Moved / Failed / Skipped |
+  | `src/SmartDesktop.Core/Models/MigrationResultItem.cs` | 新增，共 22 行 | 单项结果 |
+  | `src/SmartDesktop.Core/Models/MigrationResult.cs` | 新增，共 43 行 | 迁移结果报告 |
+  | `src/SmartDesktop.Core/Models/HealthIssueCode.cs` | 新增，共 22 行 | 健康问题类型 |
+  | `src/SmartDesktop.Core/Models/HealthIssue.cs` | 新增，共 13 行 | 健康问题 |
+  | `src/SmartDesktop.Core/Models/HealthReport.cs` | 新增，共 48 行 | 健康检查结果 |
+  | `src/SmartDesktop.Core/Models/ElevationOperationKinds.cs` | 新增，共 14 行 | 7.5 已知 op 取值 |
+  | `src/SmartDesktop.Core/Models/ElevationOperation.cs` | 新增，共 21 行 | payload 操作 |
+  | `src/SmartDesktop.Core/Models/ElevationPayload.cs` | 新增，共 17 行 | payload 文件内容（7.5） |
+  | `src/SmartDesktop.Core/Models/ElevationOperationResult.cs` | 新增，共 16 行 | 逐项结果 |
+  | `src/SmartDesktop.Core/Models/ElevationResult.cs` | 新增，共 48 行 | 提权结果 |
+  | `src/SmartDesktop.Core/Models/RepositoryLayout.cs` | 新增，共 118 行 | 目录布局、保留名、桌面目录名派生（3.1） |
+  | `src/SmartDesktop.Core/Models/LinkId.cs` | 新增，共 55 行 | id = MD5(规范化目标) 32 位小写十六进制（3.2） |
+
+  Storage（新增）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Storage/IJsonStore.cs` | 新增，共 54 行 | 读写契约（同步 + 异步） |
+  | `src/SmartDesktop.Core/Storage/JsonLoadStatus.cs` | 新增，共 22 行 | Loaded / Missing / RecoveredFromBackup / Corrupted / UnsupportedVersion |
+  | `src/SmartDesktop.Core/Storage/JsonLoadResult.cs` | 新增，共 41 行 | 读取结果 |
+  | `src/SmartDesktop.Core/Storage/JsonStoreOptions.cs` | 新增，共 31 行 | 锁超时、后缀等选项 |
+  | `src/SmartDesktop.Core/Storage/JsonStore.cs` | 新增，共 329 行 | 原子写、串行化、损坏隔离与备份恢复 |
+  | `src/SmartDesktop.Core/Storage/JsonSerialization.cs` | 新增，共 57 行 | 统一序列化选项、UTF-8 无 BOM、LF 归一化 |
+  | `src/SmartDesktop.Core/Storage/UtcDateTimeConverter.cs` | 新增，共 45 行 | 时间戳统一 UTC（落盘带 `Z`） |
+  | `src/SmartDesktop.Core/Storage/ISchemaMigrator.cs` | 新增，共 25 行 | 单步迁移器（预留） |
+  | `src/SmartDesktop.Core/Storage/SchemaMigratorChain.cs` | 新增，共 110 行 | 迁移链 + 校验 |
+  | `src/SmartDesktop.Core/Storage/SettingsStore.cs` | 新增，共 65 行 | `ISettingsStore` 默认实现 |
+
+  测试（新增）：
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `tests/SmartDesktop.Core.Tests/TempDirectory.cs` | 新增，共 46 行 | 临时目录辅助 |
+  | `tests/SmartDesktop.Core.Tests/JsonStoreTests.cs` | 新增，共 399 行 | 读写、原子替换、损坏恢复、并发、锁超时 |
+  | `tests/SmartDesktop.Core.Tests/DocumentSerializationTests.cs` | 新增，共 268 行 | 用 3.2 / 3.3 / 3.4 样例校验字段名、枚举、时间戳 |
+  | `tests/SmartDesktop.Core.Tests/SchemaMigratorChainTests.cs` | 新增，共 115 行 | 迁移链与非法构造 |
+  | `tests/SmartDesktop.Core.Tests/SettingsStoreTests.cs` | 新增，共 95 行 | 设置加载、快照、立即落盘 |
+  | `tests/SmartDesktop.Core.Tests/RepositoryLayoutTests.cs` | 新增，共 70 行 | 保留名与目录名派生 |
+  | `tests/SmartDesktop.Core.Tests/LinkIdTests.cs` | 新增，共 64 行 | id 稳定性与 MD5 标准向量 |
+
+- **回滚方式**：本条全部为新增文件，回滚 = 删除 `src/`、`tests/`、`SmartDesktop.sln`、`Directory.Build.props`、`.editorconfig`、`.gitignore`、`.gitattributes`，或直接 `git revert <本次提交>`。未修改任何既有文件（`DESIGN.md` / `DEVLOG.md` / `README.md` 除本条记录外未改动）。
+- **验证**：
+  - `dotnet build`：0 错误 0 警告（Core 开启 XML 文档文件，缺注释会告警，当前无告警）。
+  - `dotnet test`：66 个用例全部通过，覆盖 JSON 读写、UTF-8 无 BOM + LF、原子替换与 `.bak`、损坏文件隔离与备份恢复、缺失 / 损坏 / 版本不受支持路径、24 路并发写、并发读写不出现撕裂、跨实例串行化、文件锁超时。
+  - 全部新增文件编码校验：UTF-8 无 BOM + LF（`SmartDesktop.sln` 按 Visual Studio 惯例保留 BOM + CRLF，由 `.gitattributes` 声明）。
+- **实现说明 / 待确认项**（不影响本次冻结，但需要其他轨道或 ADR 确认）：
+  1. `IJsonStore` / `ISchemaMigrator` 放在 `Core/Storage` 而**不是** `Core/Contracts`：8.4 只列了 11 个接口，Contracts 保持"原样 11 个"；C / D 轨道同在 Core 程序集内，可直接依赖 `SmartDesktop.Core.Storage`。
+  2. DTO 放在 `Core/Models`（8.3 的职责划分），Contracts 接口引用它们；App 层因此会用到 `SmartDesktop.Core.Models` 的数据类型，但不会引用任何实现类。
+  3. 跨进程锁落在旁路文件 `<path>.lock`（`FileShare.None`），而不是目标文件本身——`File.Replace` 需要替换目标文件，持有其句柄会冲突。`.smartsd` 下因此会多出 `*.lock` 文件。
+  4. `FloatingBallPosition` 补齐了四个角（3.4 示例只给出 `BottomRight`，5.2 要求吸附最近屏幕边缘）；若最终方案不同需走 ADR。
+  5. 6.4 设置页提到但 3.4 未落盘的项（主题、界面语言、开机后延迟出现秒数）**未建模**，避免自行扩充 `settings.json` 字段。
+  6. `.url` 的处理在文档内存在张力：5.3 说同步"只管理 .lnk 与 .url"，T-02 说"v1 按普通项处理"。`ShortcutKind` 只做类型标注，是否扫描 / 同步 `.url` 交由 C 轨道按 ADR 结论决定。
+  7. `ShortcutInfo.IconIndex` 已建模，但 3.2 的 `links.json` 无对应键，v1 不持久化图标索引。
+  8. `Save` 不检查目标文件是否已是更高 schema 版本；`UnsupportedVersion` 场景下调用方不应覆盖原文件（读取端不会隔离、不改写）。
+
+---
+
 ### [DOC] 技术栈由 .NET 8 升级为 .NET 10
 
 - **提交**：未提交（仓库尚未创建）

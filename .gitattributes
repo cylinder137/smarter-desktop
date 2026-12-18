@@ -1,0 +1,6 @@
+# 仓库内统一 LF（DESIGN.md 3.5 / 8.8：UTF-8 无 BOM + LF）。
+# 显式声明 eol=lf，避免在 core.autocrlf=true 的机器上被还原成 CRLF。
+* text=auto eol=lf
+
+# Visual Studio 生成的解决方案文件保持 CRLF。
+*.sln text eol=crlf

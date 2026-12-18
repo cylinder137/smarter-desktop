@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RootNamespace>SmartDesktop.Core</RootNamespace>
+    <AssemblyName>SmartDesktop.Core</AssemblyName>
+    <!-- DESIGN.md 8.8：所有公共类型必须有 XML 文档注释，开启文档文件以便缺注释时给出告警 -->
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <!--
+    刻意不引用任何 WPF 程序集（DESIGN.md 8.4：Core 不得引用任何 WPF 命名空间）。
+    第三方依赖仅在需要时引入 Microsoft.VisualBasic.Core（回收站），由对应轨道自行添加。
+  -->
+
+</Project>

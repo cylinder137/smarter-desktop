@@ -1,0 +1,14 @@
+# 构建产物
+bin/
+obj/
+
+# Visual Studio / Rider 本地状态
+.vs/
+.idea/
+*.user
+*.suo
+
+# 测试与发布产物
+TestResults/
+artifacts/
+publish/

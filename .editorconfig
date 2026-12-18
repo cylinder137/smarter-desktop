@@ -1,0 +1,18 @@
+root = true
+
+# DESIGN.md 8.8：4 空格缩进、UTF-8 无 BOM、LF 换行。
+[*]
+charset = utf-8
+end_of_line = lf
+indent_style = space
+indent_size = 4
+insert_final_newline = true
+trim_trailing_whitespace = true
+
+# Markdown 行尾两个空格是合法换行写法，不做裁剪。
+[*.md]
+trim_trailing_whitespace = false
+
+# Visual Studio 生成的解决方案文件使用 CRLF，避免无意义的整文件改动。
+[*.sln]
+end_of_line = crlf
