@@ -33,12 +33,21 @@ public sealed class HealthService : IHealthService
     private readonly ISettingsStore _settings;
     private readonly IKnownFolderService _knownFolders;
     private readonly IShellRefreshService _refresh;
+    private readonly LocalStateStore? _localState;
 
     /// <summary>构造健康检查服务。</summary>
     /// <param name="settings">设置存储（提供 <c>rootPath</c> / <c>originalDesktopPath</c>）。</param>
     /// <param name="knownFolders">已知文件夹服务。</param>
     /// <param name="refresh">Shell 刷新服务，用于回退后通知 Shell。</param>
-    public HealthService(ISettingsStore settings, IKnownFolderService knownFolders, IShellRefreshService refresh)
+    /// <param name="localState">
+    /// 本地状态指针（ADR-14）。为 <see langword="null"/> 时退化为只看 <paramref name="settings"/>，
+    /// 即仓库盘掉线时无法回退。组合根应始终注入。
+    /// </param>
+    public HealthService(
+        ISettingsStore settings,
+        IKnownFolderService knownFolders,
+        IShellRefreshService refresh,
+        LocalStateStore? localState = null)
     {
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(knownFolders);
@@ -47,12 +56,14 @@ public sealed class HealthService : IHealthService
         _settings = settings;
         _knownFolders = knownFolders;
         _refresh = refresh;
+        _localState = localState;
     }
 
     /// <inheritdoc/>
     public HealthReport Check()
     {
         AppSettings settings = _settings.Current;
+        LocalStateSnapshot pointer = ReadPointer();
         var issues = new List<HealthIssue>();
 
         if (IsSettingsUnreadable())
@@ -64,8 +75,16 @@ public sealed class HealthService : IHealthService
             });
         }
 
-        string? rootPath = string.IsNullOrWhiteSpace(settings.RootPath) ? null : settings.RootPath;
-        bool isInitialized = rootPath is not null && RepositoryLayout.IsInitialized(rootPath);
+        // ADR-14：settings.json 是权威源；本地状态指针是仓库盘掉线时的只读兜底。
+        string? settingsRoot = NullIfWhiteSpace(settings.RootPath);
+        string? pointerRoot = NullIfWhiteSpace(pointer.RootPath);
+        string? rootPath = settingsRoot ?? pointerRoot;
+
+        // 仓库盘掉线时 RepositoryLayout.IsInitialized 必然为 false（数据目录不可达），
+        // 但指针仍记录着 rootPath —— 此时属于「已初始化但仓库不可用」，不能报 NotInitialized：
+        // 一旦报未初始化，HealthReport.RequiresFallback 恒为 false，AC-03 的自动回退永不触发（R-01）。
+        bool layoutReady = rootPath is not null && RepositoryLayout.IsInitialized(rootPath);
+        bool isInitialized = layoutReady || (settingsRoot is null && pointerRoot is not null);
 
         if (!isInitialized)
         {
@@ -74,6 +93,11 @@ public sealed class HealthService : IHealthService
                 Code = HealthIssueCode.NotInitialized,
                 Message = "尚未完成初始化，需要先选择仓库根目录。"
             });
+        }
+        else if (!layoutReady)
+        {
+            AppLog.Warn(AppLogCategories.Shell,
+                $"settings 未记录仓库根目录，已改用本地状态指针兜底（仓库可能已掉线）：{pointerRoot}");
         }
 
         bool isRootVolumeReady = false;
@@ -102,9 +126,8 @@ public sealed class HealthService : IHealthService
             });
         }
 
-        string? originalDesktopPath = string.IsNullOrWhiteSpace(settings.OriginalDesktopPath)
-            ? null
-            : settings.OriginalDesktopPath;
+        string? originalDesktopPath = NullIfWhiteSpace(settings.OriginalDesktopPath)
+            ?? NullIfWhiteSpace(pointer.OriginalDesktopPath);
 
         bool needsFallback = isInitialized && (!isRootVolumeReady || !isCurrentDesktopAvailable);
         if (needsFallback && (originalDesktopPath is null || !Directory.Exists(originalDesktopPath)))
@@ -121,7 +144,7 @@ public sealed class HealthService : IHealthService
             CheckedAt = DateTime.UtcNow,
             IsInitialized = isInitialized,
             RootPath = rootPath,
-            CurrentDesktopId = settings.CurrentDesktopId,
+            CurrentDesktopId = NullIfWhiteSpace(settings.CurrentDesktopId) ?? NullIfWhiteSpace(pointer.CurrentDesktopId),
             CurrentDesktopPath = currentDesktopPath,
             OriginalDesktopPath = originalDesktopPath,
             IsRootVolumeReady = isRootVolumeReady,
@@ -130,10 +153,11 @@ public sealed class HealthService : IHealthService
         };
 
         // 5.5 第 5 步：每次检查结果写入日志。
-        AppLog.Info(AppLogCategories.Shell, 
+        AppLog.Info(AppLogCategories.Shell,
             $"健康检查：initialized={report.IsInitialized} rootVolumeReady={report.IsRootVolumeReady} " +
             $"desktopAvailable={report.IsCurrentDesktopAvailable} issues={report.Issues.Count} " +
-            $"root={report.RootPath} desktop={report.CurrentDesktopPath}");
+            $"root={report.RootPath} desktop={report.CurrentDesktopPath} " +
+            $"rootSource={(settingsRoot is not null ? "settings" : pointerRoot is not null ? "pointer" : "none")}");
 
         return report;
     }
@@ -142,34 +166,64 @@ public sealed class HealthService : IHealthService
     public bool TryRestoreOriginalDesktop(out string? error)
     {
         AppSettings settings = _settings.Current;
+        LocalStateSnapshot pointer = ReadPointer();
 
-        if (string.IsNullOrWhiteSpace(settings.OriginalDesktopPath))
+        // ADR-14：仓库盘掉线时 settings 读不到，回退依据只能来自本地状态指针。
+        string? originalDesktopPath = NullIfWhiteSpace(settings.OriginalDesktopPath)
+            ?? NullIfWhiteSpace(pointer.OriginalDesktopPath);
+
+        if (originalDesktopPath is null)
         {
             error = "未记录原始桌面路径，无法恢复。";
             return false;
         }
 
-        if (!Directory.Exists(settings.OriginalDesktopPath))
+        if (!Directory.Exists(originalDesktopPath))
         {
-            error = $"原始桌面目录不存在，无法恢复：{settings.OriginalDesktopPath}";
+            error = $"原始桌面目录不存在，无法恢复：{originalDesktopPath}";
             return false;
         }
 
         // 7.7：先写日志再执行系统级操作。
-        AppLog.Intent(AppLogCategories.Shell, "RestoreOriginalDesktop", $"target={settings.OriginalDesktopPath}");
+        AppLog.Intent(AppLogCategories.Shell, "RestoreOriginalDesktop", $"target={originalDesktopPath}");
 
-        if (!_knownFolders.TrySetDesktopPath(settings.OriginalDesktopPath, out string? setError))
+        if (!_knownFolders.TrySetDesktopPath(originalDesktopPath, out string? setError))
         {
             error = setError ?? "恢复原桌面失败。";
             return false;
         }
 
         _refresh.NotifyAssociationsChanged();
-        AppLog.Info(AppLogCategories.Shell, $"已恢复原桌面：{settings.OriginalDesktopPath}");
+        AppLog.Info(AppLogCategories.Shell, $"已恢复原桌面：{originalDesktopPath}");
 
         error = null;
         return true;
     }
+
+    /// <summary>
+    /// 读取本地状态指针（ADR-14）；未注入或读取失败时按空指针处理，不抛异常。
+    /// </summary>
+    private LocalStateSnapshot ReadPointer()
+    {
+        if (_localState is null)
+        {
+            return new LocalStateSnapshot();
+        }
+
+        try
+        {
+            return _localState.Read();
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(AppLogCategories.Shell, "读取本地状态指针失败，按空指针处理", ex);
+            return new LocalStateSnapshot();
+        }
+    }
+
+    /// <summary>空白字符串归一为 <see langword="null"/>，便于做「settings ?? 指针」的兜底链。</summary>
+    private static string? NullIfWhiteSpace(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value;
 
     private bool IsSettingsUnreadable()
     {

@@ -21,8 +21,9 @@ namespace SmartDesktop.Core.Storage;
 /// 跨进程用 <c>&lt;path&gt;.lock</c> 以 <see cref="FileShare.None"/> 打开互斥。
 /// 锁落在旁路文件而不是目标文件本身，因为 <c>File.Replace</c> 需要替换目标文件，
 /// 持有目标文件的句柄会与之冲突。</para>
-/// <para>已知限制：<see cref="Save{T}(string, T)"/> 不会检查目标文件是否已是更高 schema 版本，
-/// 调用方在 <see cref="JsonLoadStatus.UnsupportedVersion"/> 场景下不应覆盖原文件。</para>
+/// <para>写保护：默认开启 <see cref="JsonStoreOptions.PreventSchemaDowngrade"/>，
+/// 目标文件已是更高 schema 版本时 <see cref="Save{T}(string, T)"/> 会拒绝覆盖并抛异常，
+/// 避免旧程序把新程序写的数据降级覆盖（3.5）。</para>
 /// </remarks>
 public sealed class JsonStore : IJsonStore
 {
@@ -107,6 +108,11 @@ public sealed class JsonStore : IJsonStore
 
             if (document is ISchemaVersioned versioned)
             {
+                if (_options.PreventSchemaDowngrade)
+                {
+                    EnsureNotDowngrade(fullPath);
+                }
+
                 versioned.SchemaVersion = _migrator.CurrentVersion;
             }
 
@@ -158,6 +164,43 @@ public sealed class JsonStore : IJsonStore
     public Task SaveAsync<T>(string path, T document, CancellationToken ct = default)
         where T : class =>
         Task.Run(() => Save(path, document), ct);
+
+    /// <summary>
+    /// 拒绝把更高 schema 版本的数据用当前版本覆盖（3.5）。
+    /// </summary>
+    /// <param name="fullPath">目标文件绝对路径。</param>
+    /// <exception cref="InvalidOperationException">磁盘上的版本高于当前程序支持的版本。</exception>
+    private void EnsureNotDowngrade(string fullPath)
+    {
+        byte[]? existing = TryReadAllBytes(fullPath);
+        if (existing is null)
+        {
+            return;
+        }
+
+        try
+        {
+            JsonNode? node = JsonNode.Parse(StripUtf8Bom(existing), documentOptions: DocumentOptions);
+            if (node is not JsonObject root)
+            {
+                return;
+            }
+
+            int existingVersion = ReadSchemaVersion(root);
+            if (existingVersion > _migrator.CurrentVersion)
+            {
+                throw new InvalidOperationException(
+                    $"数据版本（{existingVersion}）比当前程序支持的版本（{_migrator.CurrentVersion}）新，已拒绝覆盖，请升级程序后再试。");
+            }
+        }
+        catch (JsonException)
+        {
+            // 读不出版本说明文件本身有问题，交给原有的损坏处理流程，不在这里拦截。
+        }
+        catch (NotSupportedException)
+        {
+        }
+    }
 
     private static SemaphoreSlim GetGate(string fullPath) =>
         PathGates.GetOrAdd(fullPath, static _ => new SemaphoreSlim(1, 1));

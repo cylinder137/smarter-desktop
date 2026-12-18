@@ -18,4 +18,11 @@ public sealed record ElevationOperation
     /// <summary>目标名称（可选）。</summary>
     [JsonPropertyName("targetName")]
     public string? TargetName { get; init; }
+
+    /// <summary>
+    /// 目标目录（可选，ADR-15）。子进程必须校验它落在仓库白名单根之下，
+    /// 白名单根来自本地状态指针，不来自本字段。
+    /// </summary>
+    [JsonPropertyName("targetDirectory")]
+    public string? TargetDirectory { get; init; }
 }

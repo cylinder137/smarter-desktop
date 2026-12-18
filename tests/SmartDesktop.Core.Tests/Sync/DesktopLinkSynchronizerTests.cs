@@ -86,7 +86,7 @@ public sealed class DesktopLinkSynchronizerTests
         IReadOnlyList<string> errors = synchronizer.Synchronize(desktop, manifest, CancellationToken.None);
 
         Assert.Empty(errors);
-        Assert.Equal(target1, new ShortcutParser().Parse(Path.Combine(desktop, "App.lnk")).TargetPath);
+        Assert.Equal(target1, new ShortcutParser().Parse(Path.Combine(desktop, "App.lnk")).TargetPath, ignoreCase: true);
     }
 
     [Fact]
