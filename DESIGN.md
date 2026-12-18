@@ -895,7 +895,7 @@ winget install JRSoftware.InnoSetup
 | --- | --- | --- | --- |
 | **A 基础层** | `Core/Models`、`Core/Storage`、`Core/Contracts`、`tests/SmartDesktop.Core.Tests/**`(测试项目**共享**,写入边界见 9.5);Wave 2 收口时补 `Core/Composition/**` | 数据模型、三份 JSON 的原子读写、Schema 迁移桩;**组合根(ADR-11)** | 单测覆盖读写与异常路径 |
 | **A2 追加波次** | 同 A 轨目录 | `AppSettings` 补三字段(ADR-13)、`systemDefaultDesktopPath` 与本地状态指针(ADR-14)、`ElevationOperation` 目标目录与 `moveToFile`(ADR-15)、`restoreToPublicDesktop` op 常量(ADR-19)、组合根(ADR-11,须按 E 轨加载器契约以公开成员暴露契约接口)、**契约面 v2 四个契约文件与 `IRepositoryInitializer` 实现(ADR-17 / ADR-18)** | 单测覆盖新字段往返与指针读写;组合根可被 E 轨反射装配 |
-| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程;**`IWindowStyleService` 实现(ADR-17)** | 真机验证:切桌面后图标立即刷新;提权子进程能删公共项 |
+| **B Shell 互操作** | `Core/Shell/**`、`Core/Native/**`(共享原生互操作层,ADR-16)、`Core/Diagnostics/**`(统一日志入口,7.7) | KnownFolder 读写、ChangeNotify 刷新、Startup 快捷方式、回收站、提权子进程;**`IWindowStyleService` 实现(ADR-17)** | 真机验证:**切桌面后图标立即刷新 已通过(2026-12-18,验收方代跑 + 用户肉眼确认)**;提权子进程能删公共项(**待 UAC 交互**,需用户在场确认) |
 | **C 扫描同步** | `Core/Shortcuts/**`、`Core/Sync/**` | .lnk 解析、目标规范化、去重取最新、可达性核验、更新报告;**`ILibraryItemEditor` 实现(ADR-17)** | 用夹具目录(含同名不同目标、失效目标、UNC、shell: 路径)跑单测 |
 | **D 迁移归档** | `Core/Migration/**`、`Core/Desktops/**` | 普通文件迁移计划与执行、删除桌面备份与归档;**`IDesktopService` 实现(ADR-10)** 与清单写入能力(ADR-17) | 在临时目录构造场景验证,含同名冲突与占用失败 |
 | **E UI** | `App/**`、`tests/SmartDesktop.App.Tests/**`(新建,假实现放此处) | 悬浮球、主程序三页签、初始化向导 | 走通完整初始化 + 切换 + 删除的端到端路径 |
