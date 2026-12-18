@@ -1,0 +1,35 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!--
+        主题兼容层（DESIGN.md 8.2 / ADR-21）。
+
+        引入 WPF-UI 后，主题资源由 ui:ThemesDictionary 提供，本文件只做两件事：
+        1. 把既有的自定义画刷键名映射到 WPF-UI 的主题 Color 资源，全部用 DynamicResource，
+           因此 ApplicationThemeManager 切换浅色 / 深色时无需改动任何视图；
+        2. 保留应用专有颜色（强调色、悬浮球），WPF-UI 未提供可别名的强调色 Color 资源。
+
+        键名与 WPF-UI 4.3.0 主题字典的实际内容已逐个核验（ThemesDictionary 共 443 个键）。
+    -->
+
+    <SolidColorBrush x:Key="WindowBackgroundBrush" Color="{DynamicResource ApplicationBackgroundColor}" />
+    <SolidColorBrush x:Key="PanelBackgroundBrush" Color="{DynamicResource CardBackgroundFillColorDefault}" />
+    <SolidColorBrush x:Key="PanelAltBackgroundBrush" Color="{DynamicResource SolidBackgroundFillColorSecondary}" />
+    <SolidColorBrush x:Key="BorderBrush" Color="{DynamicResource CardStrokeColorDefault}" />
+
+    <SolidColorBrush x:Key="TextPrimaryBrush" Color="{DynamicResource TextFillColorPrimary}" />
+    <SolidColorBrush x:Key="TextSecondaryBrush" Color="{DynamicResource TextFillColorSecondary}" />
+
+    <SolidColorBrush x:Key="HoverBrush" Color="{DynamicResource SubtleFillColorSecondary}" />
+    <SolidColorBrush x:Key="SelectedBrush" Color="{DynamicResource SubtleFillColorTertiary}" />
+
+    <SolidColorBrush x:Key="DangerBrush" Color="{DynamicResource SystemFillColorCritical}" />
+    <SolidColorBrush x:Key="WarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
+    <SolidColorBrush x:Key="BallWarningBrush" Color="{DynamicResource SystemFillColorCaution}" />
+
+    <!-- 应用专有：强调色与悬浮球底色（后续控件迁移到 ui:Button 后可改用系统强调色）。 -->
+    <SolidColorBrush x:Key="AccentBrush" Color="#FF2F6FED" />
+    <SolidColorBrush x:Key="AccentTextBrush" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="BallBrush" Color="#FF2F6FED" />
+
+</ResourceDictionary>

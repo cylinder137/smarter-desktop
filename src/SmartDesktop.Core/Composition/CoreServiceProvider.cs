@@ -121,6 +121,39 @@ public sealed class CoreServiceProvider
     /// </remarks>
     public int RunElevatedApply(string[] args) => ElevatedApplyRunner.Run(args, _localState);
 
+    /// <summary>
+    /// 卸载还原入口（F 轨「卸载还原逻辑」，DESIGN.md 8.7 / 9.1；E 轨代做）。
+    /// </summary>
+    /// <param name="args">进程启动参数；含 <c>--uninstall-restore</c> 时才会真正执行。</param>
+    /// <returns>进程退出码。</returns>
+    /// <remarks>
+    /// <para>
+    /// App 层不得直接引用 <see cref="UninstallRestoreRunner"/>（8.4），因此进程入口判断走这里。
+    /// </para>
+    /// <para>
+    /// <strong>刻意不走 <see cref="IHealthService"/></strong>：它的工厂要 <c>ISettingsStore</c> → 要仓库根目录，
+    /// 卸载时仓库可能已掉线或已被删除，届时连健康检查都解析不出来，桌面会停在即将消失的目录上。
+    /// 本方法只解析 <see cref="IKnownFolderService"/> / <see cref="IShellRefreshService"/> /
+    /// <see cref="IStartupService"/> —— 这三项的工厂都不调用 <c>RequireRepositoryRoot()</c>，卸载场景始终可用。
+    /// </para>
+    /// </remarks>
+    public int RunUninstallRestore(string[] args) => UninstallRestoreRunner.Run(
+        args,
+        _localState,
+        Resolve<IKnownFolderService>(),
+        Resolve<IShellRefreshService>(),
+        Resolve<IStartupService>());
+
+    /// <summary>
+    /// 数据路径打印入口（F 轨卸载界面提示数据位置 / 「同时删除数据目录」复选框，DESIGN.md 8.7）。
+    /// </summary>
+    /// <param name="args">进程启动参数；含 <c>--print-data-paths</c> 时才会真正执行，可选 <c>--out &lt;绝对路径&gt;</c>。</param>
+    /// <returns>进程退出码。</returns>
+    /// <remarks>
+    /// 只读本地状态指针（ADR-14），不需要仓库根目录；仓库不可用时 <c>repositoryRoot</c> 输出空串。
+    /// </remarks>
+    public int PrintDataPaths(string[] args) => DataPathPrinter.Run(args, _localState);
+
     /// <summary>解析一个契约实现；缺实现时抛面向用户的异常。</summary>
     /// <typeparam name="T">契约接口类型。</typeparam>
     /// <returns>契约实现。</returns>

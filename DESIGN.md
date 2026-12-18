@@ -58,6 +58,7 @@
 | ADR-18 | 契约面 v2 冻结:G1 ~ G5 逐条定稿 | ADR-017 只受理缺口未冻结签名,9.2 要求「提出 → 通知 → 冻结新版本」 | 已定 |
 | ADR-19 | 新增提权 op `restoreToPublicDesktop` | 7.5 规定新增 op 必须单独走 ADR;ADR-17 的 G6 授权「放回公共桌面」 | 已定 |
 | ADR-20 | 删除桌面时,切换当前桌面**前置**到所有变更动作之前 | 备份会往 links 写副本、归档会把普通文件移出待删桌面,两者都是变更动作;若它们先执行而切换失败,待删桌面已被改动,「中止删除」名不副实。前置后切换失败时待删桌面零改动,无需回滚 | 已定 |
+| ADR-21 | 引入 `WPF-UI` 4.3.0 作为 App 层外观依赖,8.2 第三方依赖改为白名单 | 8.2 原条款的动机是「避免用户装完还要装第三方依赖」,而 8.7 单文件自包含发布会把依赖一起打包,该顾虑不成立;手写整套 Fluent 控件模板的长期维护成本高于引入成熟 MIT 库 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -715,10 +716,12 @@ else:
 | C# 语言版本 | 14,`Nullable enable` |
 | 运行时 | .NET 10 LTS |
 | 安装器 | Inno Setup 6.x |
-| 第三方依赖 | **仅**允许 `Microsoft.VisualBasic.Core`(回收站 API)。其余能力用 BCL 实现,不引入第三方 NuGet |
+| 第三方依赖 | 白名单:`Microsoft.VisualBasic.Core`(回收站 API)、`WPF-UI` 4.3.0(App 层外观用途,MIT,ADR-21)。其余能力用 BCL 实现,不引入其他第三方 NuGet |
 | 测试 | xUnit(仅测试项目引入) |
 
 > 明确约束:**不引入第三方 Shell / 快捷方式库**。所有 Shell 互操作自行实现,以便精确控制刷新与回退行为(第三方库往往把重启 explorer 作为刷新手段,与本项目原则冲突)。
+>
+> **UI 外观库例外(ADR-21)**:允许 `WPF-UI` 4.3.0,**仅限 `src/SmartDesktop.App/**` 使用**,Core 与契约层不得引用;必须随仓库保留其 MIT 许可副本。该例外的成立前提是 **8.7 的单文件自包含发布会把依赖一起打包**,用户无需另行安装任何依赖或运行时;若改用自托管框架发布,须重新评估此前提。悬浮球窗口保持原生 `Window`(2.2 的 `AllowsTransparency` + `WS_EX_NOACTIVATE` 约束),不套用 `FluentWindow`。
 
 ### 8.3 解决方案结构
 
@@ -734,14 +737,20 @@ SmartDesktop.sln
 │  │  ├─ Sync/                       扫描、去重、同步、报告
 │  │  ├─ Migration/                  文件迁移、桌面删除归档、备份
 │  │  └─ Diagnostics/                日志
-│  ├─ SmartDesktop.App/             net10.0-windows, WPF
-│  │  ├─ Views/                      FloatingBall, MainWindow, Wizard
+│  ├─ SmartDesktop.App/             net10.0-windows, WPF + WPF-UI 4.3.0(ADR-21)
+│  │  ├─ Views/                      FloatingBall(原生 Window), MainWindow / Wizard / Dialog(ui:FluentWindow)
 │  │  ├─ ViewModels/                 MVVM,手写 INotifyPropertyChanged,不引入 MVVM 框架
+│  │  ├─ Ports/                      契约缺口端口 + 请求模型(ADR-17)
+│  │  ├─ Services/                   端口实现、主题管理、单实例、悬浮球位置计算
+│  │  ├─ Composition/                组合根装配(AppServicesLoader,只按接口反射)
 │  │  ├─ Controls/                   可复用控件
-│  │  └─ Resources/                  样式、主题、文案资源
+│  │  ├─ Converters/                 值转换器
+│  │  └─ Resources/                  Styles / ThemeBridge(旧画刷键 → WPF-UI 主题资源)/ Overrides
 │  └─ SmartDesktop.Bootstrapper/    可选:提权子进程独立入口(v1 可与 App 共用 exe,用参数区分)
 ├─ tests/
-│  └─ SmartDesktop.Core.Tests/      xUnit,覆盖 Storage / Shortcuts / Sync
+│  ├─ SmartDesktop.Core.Tests/      xUnit,覆盖 Storage / Shortcuts / Sync
+│  └─ SmartDesktop.App.Tests/       xUnit,ViewModel 与端口假实现(9.5)
+├─ licenses/                        第三方许可副本(WPF-UI,MIT)
 ├─ installer/
 │  └─ SmartDesktop.iss              Inno Setup 脚本
 └─ docs/
@@ -847,9 +856,13 @@ public interface ISettingsStore
 
 - MVVM,ViewModel 不出现 UI 逻辑;View 不写业务判断。
 - 弹窗一律用 MVVM 对话框服务抽象,便于自动化测试与后续换壳。
-- 悬浮球窗口:`WindowStyle=None`、`AllowsTransparency=True`、`ShowInTaskbar=False`、`Topmost=True`,并追加扩展窗口样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(避免抢焦点与在 Alt-Tab 中出现)。
+- 悬浮球窗口:`WindowStyle=None`、`AllowsTransparency=True`、`ShowInTaskbar=False`、`Topmost=True`,并追加扩展窗口样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(避免抢焦点与在 Alt-Tab 中出现)。**悬浮球保持原生 `Window`,不套用 `ui:FluentWindow`**(ADR-21 决策 6:其标题栏与 Mica / Acrylic 机制与上述约束冲突)。
+- 主窗口 / 向导 / 对话框使用 WPF-UI 的 `ui:FluentWindow`(ADR-21);控件外观统一由 `ui:ControlsDictionary` 接管,自有样式只作覆盖层(`Resources/Overrides.xaml`),不与 WPF-UI 隐式样式争优先级。
+- 窗口背景效果(Mica / Acrylic)**必须**配合 `ExtendsContentIntoTitleBar=True` + `ui:TitleBar` 自绘标题栏,否则 WPF-UI 抛 `InvalidOperationException`;模态小窗(向导 / 对话框)默认不启用背景效果,保留系统标题栏。
+- 主题切换统一走 `ApplicationThemeManager`(WPF-UI),不自建明暗主题字典;旧画刷键名经 `Resources/ThemeBridge.xaml` 用 `DynamicResource` 映射到 WPF-UI 主题资源,保证切换主题不需要改视图。
 - 高 DPI:app.manifest 声明 `dpiAwareness=PerMonitorV2`;不混用 WinForms 缩放体系,避免两套 DPI 模型打架。
 - 长耗时操作(扫描、迁移、核验)在后台线程执行,UI 用进度条 + 日志流展示,保证悬浮球与主窗口不卡顿。
+- 不引入 MVVM 框架与 DI 容器(仍手写 `INotifyPropertyChanged`);不因 WPF-UI 放宽「App 层不得 P/Invoke、不得引用 Core 实现类」的约束。
 
 ### 8.7 打包与分发
 

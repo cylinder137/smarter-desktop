@@ -1,0 +1,125 @@
+<Window x:Class="SmartDesktop.App.Views.FloatingBallWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
+        xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+        mc:Ignorable="d"
+        Title="SmartDesktop"
+        Width="48"
+        Height="48"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ShowInTaskbar="False"
+        Topmost="True"
+        ResizeMode="NoResize"
+        SizeToContent="Manual"
+        Focusable="False"
+        TextElement.Foreground="{DynamicResource TextPrimaryBrush}"
+        FontSize="13">
+
+    <!--
+        悬浮球（DESIGN.md 2.2 / 5.2 / 8.6）：
+        约 48px 圆形、无边框、无任务栏项、置顶；
+        WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW 由端口在 SourceInitialized 时追加（App 层不写 P/Invoke）。
+    -->
+    <Grid>
+        <Ellipse x:Name="Ball"
+                 Width="48"
+                 Height="48"
+                 Cursor="Hand"
+                 MouseEnter="OnBallMouseEnter"
+                 MouseLeave="OnBallMouseLeave"
+                 MouseLeftButtonDown="OnBallMouseLeftButtonDown">
+            <Ellipse.Style>
+                <Style TargetType="Ellipse">
+                    <Setter Property="Fill" Value="{DynamicResource BallBrush}" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsWarning}" Value="True">
+                            <Setter Property="Fill" Value="{DynamicResource BallWarningBrush}" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Ellipse.Style>
+            <Ellipse.ContextMenu>
+                <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                    <MenuItem Header="管理桌面" Command="{Binding ManageCommand}" />
+                    <MenuItem Header="退出程序" Command="{Binding ExitCommand}" />
+                </ContextMenu>
+            </Ellipse.ContextMenu>
+        </Ellipse>
+
+        <TextBlock Text="≡"
+                   FontSize="22"
+                   Foreground="White"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   IsHitTestVisible="False" />
+
+        <Popup x:Name="ListPopup"
+               AllowsTransparency="True"
+               StaysOpen="True"
+               Placement="Top"
+               VerticalOffset="-8"
+               DataContext="{Binding DataContext, RelativeSource={RelativeSource AncestorType=Window}}"
+               IsOpen="{Binding IsExpanded, Mode=TwoWay}">
+            <Border Background="{DynamicResource PanelBackgroundBrush}"
+                    BorderBrush="{DynamicResource BorderBrush}"
+                    BorderThickness="1"
+                    CornerRadius="10"
+                    Padding="10"
+                    MinWidth="220"
+                    MaxWidth="320"
+                    MouseEnter="OnPopupMouseEnter"
+                    MouseLeave="OnPopupMouseLeave">
+                <StackPanel>
+                    <TextBlock Text="换一套桌面"
+                               FontWeight="SemiBold"
+                               Margin="0,0,0,6" />
+                    <TextBlock Text="{Binding WarningText}"
+                               Margin="0,0,0,6"
+                               Foreground="{DynamicResource WarningBrush}"
+                               TextWrapping="Wrap"
+                               MaxWidth="280"
+                               Visibility="{Binding IsWarning, Converter={StaticResource BoolToVisibility}}" />
+                    <ListBox ItemsSource="{Binding Desktops}"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             MaxHeight="280"
+                             HorizontalContentAlignment="Stretch">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Button Margin="0,1"
+                                        Padding="8,6"
+                                        HorizontalContentAlignment="Stretch"
+                                        Background="Transparent"
+                                        BorderThickness="0"
+                                        Command="{Binding SwitchCommand}"
+                                        CommandParameter="{Binding}">
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0"
+                                                   Text="{Binding Summary}"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Grid.Column="1"
+                                                   Margin="8,0,0,0"
+                                                   Text="当前"
+                                                   Foreground="{DynamicResource AccentBrush}"
+                                                   Visibility="{Binding IsCurrent, Converter={StaticResource BoolToVisibility}}" />
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <Button Content="管理桌面"
+                            Margin="0,8,0,0"
+                            Style="{StaticResource PrimaryButtonStyle}"
+                            Command="{Binding ManageCommand}" />
+                </StackPanel>
+            </Border>
+        </Popup>
+    </Grid>
+</Window>

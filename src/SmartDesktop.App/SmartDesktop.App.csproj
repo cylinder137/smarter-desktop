@@ -6,10 +6,16 @@
     <UseWPF>true</UseWPF>
     <RootNamespace>SmartDesktop.App</RootNamespace>
     <AssemblyName>SmartDesktop.App</AssemblyName>
+    <!-- DESIGN.md 8.6：app.manifest 声明 dpiAwareness=PerMonitorV2 -->
+    <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\SmartDesktop.Core\SmartDesktop.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WPF-UI" Version="4.3.0" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,16 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+
+    <!--
+        WPF-UI 之上的一层覆盖（ADR-21）。
+
+        迁移前按钮间距由自建的 PrimaryButtonStyle / SecondaryButtonStyle 提供（Margin 0,0,8,0），
+        换成 ui:Button 后需要补回，否则同一行里的按钮会贴在一起。
+        必须合并在 WPF-UI 控件字典之后，BasedOn 才能解析到它的默认样式。
+    -->
+    <Style TargetType="{x:Type ui:Button}" BasedOn="{StaticResource {x:Type ui:Button}}">
+        <Setter Property="Margin" Value="0,0,8,0" />
+    </Style>
+
+</ResourceDictionary>

@@ -62,6 +62,388 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 合入 main 并推送 origin(main 首次拥有 App UI 与 App.Tests)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent` → `main`(main worktree 内 `git merge --ff-only`,无合并提交)
+- **改动原因**:E 轨两条分支收敛完成(`d67c5f8` + `43984d9`)后,`main` 此前只有 App 骨架、**没有 `tests/SmartDesktop.App.Tests`**,不是可打包基线;经授权合入并推送。
+- **改动内容**:
+  1. `main` 由 `66b643a` **fast-forward** 到本提交,一次性带上 WPF-UI 外观、对话框校验修复、向导死锁修复、提权入口接线、卸载还原三件套。
+  2. 删除已完全包含的 `feature/E-ui`(尖端 `afbc8a5`)及其 worktree `Temp\sd-eui-wt`;E 轨自此只有 `feature/E-ui-fluent` 一条分支。
+  3. 推送 `origin/main`:`e3e3d3c` → 本提交(此前 `main` 已领先 `origin/main` 15 个提交,本次一并推送)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 记录合入 main、删分支、推送 |
+- **回滚方式**:`git revert <本提交>`(仅撤销本条记录);若要把 `main` 整体退回合并前需 `git reset --hard 66b643a` + force push,**慎用,会影响已推送的远端历史**。
+- **验证**:main worktree 内 `dotnet build` **0 错误 0 警告**;`dotnet test` **App 78 通过 / Core 270 通过,均 0 失败**;`git push origin main` 成功,远端 `origin/main` 与本地 `main` 同为尖端。
+- **注意事项**:
+  1. **main 仍不是可打包基线**:C 轨 `ILibraryItemEditor` 未交付,main 的组合根仍会抛「图标仓库治理这项能力还没装上」。
+  2. 真机验收仍缺:端到端(初始化 + 切换 + 删除)、卸载还原 / 路径打印 / `--exit` 真机、100% / 150% DPI、Mica 观感。
+  3. 共享工作区仍停在过期的 `feature/C-sync` 且有未跟踪文件,**不要从它开 F 轨**;C 轨真实交付在 `feature/C-sync-editor`。
+
+---
+
+
+### [E] 二次收敛:并入 E-ui 的卸载还原三件套(afbc8a5)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree 内 `git merge --no-ff feature/E-ui` @ `afbc8a5`)
+- **改动原因**:首次收敛(`d67c5f8`,并入 `2c1193d`)之后,`feature/E-ui` **又新增了 `afbc8a5`**(23:39:35)—— F 轨硬前置的卸载还原三件套。该分支因此不是「旧版」,fluent 缺 1317 行交付,打包对象再次不确定,必须二次收敛。
+- **改动内容**:
+  1. 合并 `feature/E-ui` @ `afbc8a5`。代码文件零冲突自动合并(该提交基于 `2c1193d`,而 fluent 的 `App.xaml.cs` / `AppServicesLoader.cs` 正是 `2c1193d` 版本);仅 `DEVLOG.md` 冲突,按「只增不删 + 最新在上」重建。
+  2. 并入内容:`Core/Shell/UninstallRestoreRunner.cs`(245 行,不依赖仓库根的卸载还原)、`Core/Shell/DataPathPrinter.cs`(216 行,key=value + CRLF + UTF-8 BOM)、`CoreServiceProvider` 新增 `RunUninstallRestore` / `PrintDataPaths` 两个进程入口、`AppServicesLoader` 抽出通用反射入口 `TryRunCoreEntryPoint`、`App.xaml.cs` 三个入口前置到单实例互斥体之前、`SingleInstance` 新增 `IsRunning` / `WaitForRelease`(`--exit` 确认进程退出才返回 0)、以及 3 个测试文件。
+  3. `DEVLOG.md`:fluent 49 条 + E-ui 独有 1 条 + 本条 1 条 = **51 条**,冲突标记 0,两侧条目零删改。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/UninstallRestoreRunner.cs` | 新增,共 245 行 | 卸载还原(只依赖本地状态指针 + 已知文件夹 + 刷新 + 自启) |
+  | `src/SmartDesktop.Core/Shell/DataPathPrinter.cs` | 新增,共 216 行 | `--print-data-paths` 输出 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | 新增两个进程入口 | `RunUninstallRestore` / `PrintDataPaths` |
+  | `src/SmartDesktop.App/App.xaml.cs` | 三个入口前置 | `--uninstall-restore` / `--print-data-paths` / `--exit` |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | 抽出 `TryRunCoreEntryPoint` | 三个入口统一反射调用 |
+  | `src/SmartDesktop.App/Services/SingleInstance.cs` | 新增 73 行 | `IsRunning` / `WaitForRelease` |
+  | `tests/SmartDesktop.Core.Tests/Shell/UninstallRestoreRunnerTests.cs` | 新增,共 336 行 | 卸载还原测试 |
+  | `tests/SmartDesktop.Core.Tests/Shell/DataPathPrinterTests.cs` | 新增,共 170 行 | 路径打印测试 |
+  | `tests/SmartDesktop.App.Tests/CoreEntryPointTests.cs` | 新增,共 95 行 | 进程入口测试 |
+  | `DEVLOG.md` | 本条 + 冲突解决 | 追加本条;两侧条目并存 |
+- **回滚方式**:`git revert <本次合并提交>`;或把分支重置回合并前:`git reset --hard d67c5f8`(仅限本分支,不动 `main`)。
+- **验证**:`dotnet build` **0 错误 0 警告**;`dotnet test` **App 78 通过 / 0 失败**(74 + 4)、**Core 270 通过 / 0 失败**(251 + 19),与 E-ui 侧自报数字一致。
+- **未验证**:卸载还原 / 路径打印 / `--exit` 的**真机验收**(改真实桌面、结束真实进程)E-ui 侧自述未做,本轮同样未做。
+- **注意事项**:`feature/E-ui` 合并本提交后已完全包含于本分支,可退役(待授权);`main` 仍未合入、未推送。
+
+---
+
+### [E] 卸载还原三件套：`--uninstall-restore` / `--print-data-paths` / `--exit`
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/E-ui`（基线含 B-shell 本地合入 `413d33d`，**未推送**）
+- **改动原因**：F 轨（DESIGN.md 8.7 打包与分发 / 9.1 轨道划分）的硬前置，三项都卡住卸载流程。
+  1. **卸载还原没有入口，而且现有还原路径依赖仓库根**：`IHealthService` 的工厂要 `ISettingsStore` → 要 `RequireRepositoryRoot()`（`CoreServiceProvider.cs` L177-L180）。卸载时仓库盘可能已掉线、仓库目录可能已被用户删除，届时连 `IHealthService` 都解析不出来，桌面会一直指向一个即将消失的目录 —— 用户卸载后看到空白桌面。9.1 的 F 轨验收明确要验这条。
+  2. **8.7 的「提示数据位置 / 同时删除数据目录」拿不到仓库路径**：仓库根只记录在 `%LOCALAPPDATA%\SmartDesktop\state.json`（ADR-14），Inno Setup 是静态脚本，静态拿不到。
+  3. **进程常驻没有退出入口**：卸载只能强杀，可能打断正在进行的切换 / 迁移；且进程占着文件句柄时删文件会留下半删除状态。
+- **跨轨所有权说明（需知悉）**：8.7 的「卸载还原逻辑」按 9.1 属 **F 轨**交付物，本次按验收方安排由 **E 轨代做**。新增文件落在 `Core/Shell/**`（9.1 归 B 轨）与 `tests/SmartDesktop.Core.Tests/Shell/**`（9.5 归 B 轨）—— B 轨已收官（`main` @ `66b643a`），当前无并行写入；**F 轨开工时该部分已完成，不要重复实现**。
+- **改动内容**：
+  1. **`UninstallRestoreRunner`（新增，245 行）**：卸载还原入口。**只依赖本地状态指针（ADR-14）+ 已知文件夹读写 + Shell 刷新 + 自启**，三者都不需要仓库根目录，卸载场景始终可用。行为：把桌面重定向回 `originalDesktopPath`（该目录不存在时回退 `systemDefaultDesktopPath`）→ `NotifyAssociationsChanged()`；**始终**删除自启快捷方式（还原失败也删，否则会留下指向已删除程序的启动项）。**绝不做**：移动 / 复制 / 删除任何用户文件、不碰公共桌面、不读 `settings.json`、不要求管理员权限。幂等：桌面已指向原始位置时不再调用 `TrySetDesktopPath`。退出码：`0` 成功 / `1` 重定向失败 / `2` 指针未记录原始桌面（不动桌面）/ `3` 记录的目录都不存在（不动桌面）/ `4` 参数不含开关 / `5` 桌面已还原但自启清理失败（还原失败码优先）。
+  2. **`DataPathPrinter`（新增，216 行）**：数据路径打印入口，输出 `key=value`（CRLF、UTF-8 带 BOM，便于 Inno `LoadStringFromFile`）：`repositoryRoot` / `localDataDirectory` / `localStateFile` / `logDirectory` / `startupShortcut` / `originalDesktopPath` / `systemDefaultDesktopPath`。同时写标准输出；`--out <绝对路径>` 额外写文件（**相对路径一律拒绝**，与提权 payload 同一原则）。只读本地状态指针，仓库不可用时 `repositoryRoot` 输出空串。退出码：`0` / `2` 参数非法 / `3` 写文件失败。
+  3. **`CoreServiceProvider`**：L122-L153 新增 `RunUninstallRestore(string[])` 与 `PrintDataPaths(string[])` 两个进程入口（与 B 轨 `RunElevatedApply` 同构，App 靠方法名反射调用，8.4）。`RunUninstallRestore` 只解析 `IKnownFolderService` / `IShellRefreshService` / `IStartupService` —— 这三项工厂都不调用 `RequireRepositoryRoot()`。
+  4. **`AppServicesLoader`**：L49-L58 新增四个开关常量（`ElevatedApplySwitch` / `UninstallRestoreSwitch` / `PrintDataPathsSwitch` / `ExitSwitch`）；L145-L164 三个公开包装统一委托给新增的私有 `TryRunCoreEntryPoint(args, methodName, out exitCode)`（L177），反射调用组合根上签名为 `int Method(string[])` 的入口；原 `TryRunElevatedApply` 行为不变。
+  5. **`App.xaml.cs`**：L59-L79 在**单实例互斥体之前**处理三个新入口（卸载时程序可能正在运行、也可能已不在，不该抢互斥体、更不该弹界面）：`--uninstall-restore` / `--print-data-paths` 直接 `Shutdown(退出码)`；`--exit` 走 `RequestRunningInstanceExit`。L109 `StartListening` 回调由「一律唤起主窗口」改为 `OnActivationReceived`（L128），收到 `--exit` 时 `Dispatcher.Invoke(Shutdown)` 优雅退出。L147 新增 `RequestRunningInstanceExit`：无存活实例 → 幂等返回 `0`；否则转发参数并 `WaitForRelease(15s)`，确认进程退出才返回 `0`，否则 `1`（安装器应提示用户手动退出）。L42 提权分支改用常量。
+  6. **`SingleInstance`**：L105 新增 `IsRunning()`（`Mutex.TryOpenExisting` + 零等待 `WaitOne`；被遗弃的互斥体视为无存活实例；`UnauthorizedAccessException` 保守当作有实例）；L152 新增 `WaitForRelease(TimeSpan)`（100ms 轮询）。原有 `TryAcquire` / `TryForward` / 监听循环不变。
+  7. **测试**：Core 新增 `UninstallRestoreRunnerTests`（10 例：正常还原、已是原始位置、指针缺失、原始目录不存在回退系统默认、两者都不存在、重定向失败仍删自启、自启清理抛异常、还原失败优先、参数不含开关零副作用、重复执行幂等）与 `DataPathPrinterTests`（9 例：键齐全、空指针输出空值、`--out` 写文件、不带 `--out`、不含开关、相对路径拒绝、缺值拒绝、父路径是文件返回写入失败、指针文件缺失仍可输出）—— 全部走假实现，**不改真实桌面、不碰真实「启动」文件夹**。App 新增 `CoreEntryPointTests`（4 例）：验证三个入口的**反射接线**仍然成立（组合根改方法名会立刻失败），其中还原 / 提权入口只传**不含开关**的参数，Core 在参数校验阶段直接返回，零副作用。
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/UninstallRestoreRunner.cs` | 新增，共 245 行 | 卸载还原入口 |
+  | `src/SmartDesktop.Core/Shell/DataPathPrinter.cs` | 新增，共 216 行 | 数据路径打印入口 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L122-L153 | 新增 `RunUninstallRestore` / `PrintDataPaths` |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | L49-L58、L145-L164、L177 | 开关常量 + 三个包装 + 通用反射入口 |
+  | `src/SmartDesktop.App/App.xaml.cs` | L42、L59-L79、L109、L128-L166 | 三个新入口 + 激活回调识别 `--exit` |
+  | `src/SmartDesktop.App/Services/SingleInstance.cs` | L105-L180 | 新增 `IsRunning` / `WaitForRelease` |
+  | `tests/SmartDesktop.Core.Tests/Shell/UninstallRestoreRunnerTests.cs` | 新增，共 336 行 | 10 例 |
+  | `tests/SmartDesktop.Core.Tests/Shell/DataPathPrinterTests.cs` | 新增，共 170 行 | 9 例 |
+  | `tests/SmartDesktop.App.Tests/CoreEntryPointTests.cs` | 新增，共 95 行 | 4 例 |
+- **回滚方式**：`git revert <本提交>`；或删除两个 Core 新文件与三个测试文件，并还原 `CoreServiceProvider.cs` L122-L153、`AppServicesLoader.cs` L49-L58 / L145-L164 / L177、`App.xaml.cs` L42 / L59-L79 / L109 / L128-L166、`SingleInstance.cs` L105-L180 为改动前内容。
+- **验证**：`dotnet build SmartDesktop.sln` 0 错 0 警告；`dotnet test` **Core 270 通过**（基线 251 + 新增 19）、**App 67 通过**（基线 63 + 新增 4），无回退。
+- **注意事项**：
+  1. **未推送**（未获授权）。
+  2. **`--exit` 不等待进行中的切换 / 迁移**：当前没有「操作进行中」的全局状态可查，`Shutdown()` 不会等后台任务收尾。安装器应提示用户在无操作时卸载；后续如需严格保证，要先在 App 层加操作互斥标记。
+  3. **`SingleInstance` 的 `IsRunning` / `WaitForRelease` 没有单测**：依赖真实命名互斥体与命名管道，测试环境里可能出现「本机恰好有实例在跑」导致的偶发失败，故只做人工验证（见下条）。
+  4. **真机验收未做**：`--uninstall-restore` 会改真实桌面路径、`--exit` 会结束真实进程，两者都需要用户在场确认；本轮只做了不触碰系统状态的自动化验证。
+  5. **F 轨调用顺序建议**：先 `--print-data-paths --out <tmp>` 取路径 → `--exit`（等退出码 0）→ `--uninstall-restore`（退出码 0/2/3 视为桌面无需处理，1 与 5 需提示用户）→ 删程序文件 → 用户勾选才删 `repositoryRoot` 与 `localDataDirectory`。
+
+---
+
+
+### [E] 收敛两条 E 分支:并入向导死锁修复与提权接线(打包对象确定)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree 内 `git merge --no-ff feature/E-ui` @ `2c1193d`,未触碰共享工作区与 `main`)
+- **改动原因**:E 轨出现两条并行分支 —— `feature/E-ui-fluent`(WPF-UI 外观)与 `feature/E-ui`(启动链路修复),打包对象不确定;且 fluent 侧的 `--elevated-apply` 仍是旧 `MessageBox`「当前版本还没有接上」,实测会挂住,与 E-ui 的修复互斥,必须先收敛。
+- **改动内容**:
+  1. 合并 `feature/E-ui`(`2c1193d`)。**外观侧保留 fluent 版本**:`App.xaml`、`Services/ThemeManager.cs`、`Resources/Styles.xaml` / `Overrides.xaml` / `ThemeBridge.xaml`、`SmartDesktop.App.csproj`(WPF-UI 4.3.0)、三个窗口 XAML、`BoolToAppearanceConverter` / `StringToVisibilityConverter` 与对话框校验修复及其 11 项回归测试。**启动与组合根侧采用 E-ui 版本**:`App.xaml.cs`、`Composition/AppServicesLoader.cs`、新增 `Composition/LazyAppServices.cs`、新增 `Services/DesktopLinkEditorAdapter.cs`、`ViewModels/Wizard/ChooseRootStepViewModel.cs`、`Fakes/FakeServices.cs`、新增 `LazyAppServicesTests.cs`。
+  2. E-ui 侧的旧主题字典 `Resources/Theme.Dark.xaml` / `Theme.Light.xaml` **未进入合并结果**(fluent 已改用 WPF-UI 主题 + `ThemeBridge` 桥接),全仓库检索无引用,不留死文件。
+  3. `DEVLOG.md` 冲突按「只增不删 + 最新在上」重建:fluent 47 条 + E-ui 独有 1 条 = **48 条**,冲突标记 0,两侧条目零删改。
+  4. `--elevated-apply` 由弹窗改为 `AppServicesLoader.TryRunElevatedApply` → 反射调用 `CoreServiceProvider.RunElevatedApply(string[])` → `ElevatedApplyRunner.Run(args, _localState)`(App 层不直接引用 `ElevatedApplyRunner`,8.4)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/App.xaml.cs` | L42-L54、L63-L74、L87-L88、L98-L175 | 提权入口接线、`LoadForStartup`、悬浮球延后创建、`TryCheckHealthAsync` |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | L96-L300 | `LoadForStartup` / `TryRunElevatedApply` / `WithWindowHost` / `ResolveFromCore` / `TryInvoke` |
+  | `src/SmartDesktop.App/Composition/LazyAppServices.cs` | 新增,共 202 行 | 延迟解析的 `IAppServices`(失败不缓存) |
+  | `src/SmartDesktop.App/Services/DesktopLinkEditorAdapter.cs` | 新增,共 44 行 | 端口接线遗留文件入库 |
+  | `src/SmartDesktop.App/ViewModels/Wizard/ChooseRootStepViewModel.cs` | 第 1 步解耦 | 先建仓库再读设置落盘 |
+  | `tests/SmartDesktop.App.Tests/LazyAppServicesTests.cs` | 新增,共 249 行 | 7 例延迟解析不变量 |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | `FakeRepositoryInitializer.Initialized` 事件 | 模拟仓库建好后才有 rootPath |
+  | `DEVLOG.md` | 本条 + 冲突解决 | 追加本条;两侧条目并存 |
+- **回滚方式**:`git revert <本次合并提交>`(会同时撤销 E-ui 的启动链路修复,慎用);或把分支重置回合并前:`git reset --hard 7871518`(仅限本分支,不动 `main`)。
+- **验证**:
+  - `dotnet build SmartDesktop.sln`:**0 错误 0 警告**。
+  - `dotnet test SmartDesktop.sln`:**App 74 通过 / 0 失败**(fluent 67 + E-ui 新增 7)、**Core 251 通过 / 0 失败**。
+  - **真实进程冒烟**:`SmartDesktop.App.exe --elevated-apply`(不带 payload)**立即以 `exit=2` 返回**,不再弹 `MessageBox`、不再挂住 —— 即此前实测挂住的入口已修复。
+  - 全仓库检索 `Theme.Dark.xaml` / `Theme.Light.xaml` 引用为 0。
+- **未验证**:
+  1. **首次启动全流程真机走查**(未初始化 → 向导第 1 步建仓库 → 落盘设置 → 悬浮球 / 主窗口)本轮未做,目前只有 7 项单测覆盖。
+  2. 100% / 150% DPI、Mica 在 Win11 / Win10 的实际观感、对话框真实鼠标 / 键盘交互观感仍未复核。
+  3. `ILibraryItemEditor` 仍无实现(C 轨未交付),链接库页 / 桌面页 / 向导第 4 步在真实组合根下会抛「图标仓库治理这项能力还没装上」。
+- **注意事项**:
+  1. `feature/E-ui` 已被本分支完全包含,可退役(待授权后再删)。
+  2. 本分支**仍未推送、未合入 `main`**;`main` = `66b643a` 已完全包含于本分支。
+  3. 延迟解析**不得**改回「启动期一次性解析」:失败不缓存是向导能走通的前提。
+
+---
+
+
+### [E] 同步 main(66b643a):并入 B 轨 Core 交付 + 保留本轨 WPF-UI 与校验修复
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree 内 `git merge main`,未 rebase、未触碰共享工作区与 `main`)
+- **改动原因**:B 轨已按授权把 `feature/B-shell` fast-forward 合入 `main`(现 `main` = `66b643a`,与 `feature/B-shell` 同一 SHA),E 轨无需再跨轨合并 B 分支 —— 按 9.6 第 7 条同步最新 `main` 即可拿到 `IWindowStyleService` 等 Core 交付。
+- **改动内容**:
+  1. 合并 `main`:并入 B 轨 `Core/Shell/WindowStyleService.cs`、`RepositoryPathGuard.cs`、`PublicDesktopPathGuard.cs`、`ElevatedApplyRunner.cs`、`ElevationResultDocument.cs` 与对应测试;`DESIGN.md` / `README.md` / `SmartDesktop.sln` 采用 `main` 侧改动并与本轨改动自动合并。
+  2. `DEVLOG.md` 冲突按「只增不删 + 最新在上」解决:**本条记录在上,两侧原有条目均未删改**。
+  3. **本合并未改任何 App 代码**:WPF-UI 接入、ADR-021、`StringToVisibilityConverter` 与对话框校验修复全部原样保留。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 + 冲突解决 | 追加本条;`main` 侧与本轨条目并存 |
+  | `DESIGN.md` | 合并 `main` | 自动合并,无 E 轨新增改动 |
+  | `README.md` | 合并 `main` | 自动合并 |
+  | `SmartDesktop.sln` | 合并 `main` | 自动合并 |
+  | `src/SmartDesktop.Core/**` | 合并 `main` | B 轨交付(非 E 轨改动) |
+- **回滚方式**:`git revert <本次合并提交>`(会同时撤销本条记录以外的全部合并内容,慎用);或把分支重置回合并前:`git reset --hard d802022`(仅限本分支,不动 `main`)。
+- **验证**:合并后 worktree 内 `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(App 67 + Core 251);`DEVLOG.md` 冲突标记为 0;`docs/adr/` 下 WPF-UI 相关仅 ADR-021 一份。
+
+---
+
+### [E] 修复对话框校验错误文案永远不显示(运行期验证发现)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:按验收方要求「启动验证对话框交互效果后再合并」,写了一个临时自检程序(STA 线程 + 真实 `DialogService` → `DialogWindow` + UIA Invoke 真实点击,不走 Mock)跑 7 类对话框。**发现两处真实缺陷**,均导致校验失败原因对用户不可见 —— 用户填错时对话框既不关闭、又不说明原因:
+  1. `DialogWindow.xaml` 把内置 `BooleanToVisibilityConverter` 绑到了 `string?` 类型的 `ValidationError`,而该转换器对**非 `bool` 值一律返回 `Collapsed`**(实测:`null`/`true`/`false`/`"名字不能为空"`/`""` 五个样本中,三个非 bool 值全部返回 `Collapsed`)。因此「名字不能为空」这条错误**永远不会显示**。
+  2. 错误文本块嵌在 `IsInput` 面板内,而「先选一套桌面。」这条错误属于**选桌面**场景(`IsInput=false`),该面板恒为折叠 —— 即使修好转换器,这条错误**仍然永远看不到**。
+- **改动内容**:
+  1. 新增 `StringToVisibilityConverter`:非空(且非全空白)字符串 → `Visible`,空串 / `null` → `Collapsed`,`ConvertBack` 抛 `NotSupportedException`。
+  2. `Styles.xaml` 注册资源键 `StringToVisibility`。
+  3. `DialogWindow.xaml` 把校验错误文本块从输入面板**移出为独立一行**(新增第 7 个 `RowDefinition`),改用 `StringToVisibility`;按钮行相应从 `Grid.Row="5"` 改为 `Grid.Row="6"`。输入 / 选桌面两种场景的错误都能显示。
+  4. 新增回归测试 `DialogValidationVisibilityTests`:锁死内置转换器对 string 返回 `Collapsed` 的行为(防止回退)、`StringToVisibilityConverter` 四种输入、`Accept` 校验失败不关闭 / 通过则关闭、选桌面未选的错误、输入后错误自动清除。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Converters/StringToVisibilityConverter.cs` | 新增,共 31 行 | 字符串 → 可见性转换器 |
+  | `src/SmartDesktop.App/Resources/Styles.xaml` | L14 | 注册 `StringToVisibility` 资源键 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L20-L28 | `Grid.RowDefinitions` 由 6 行增至 7 行 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L39-L44 | 输入面板移除内嵌的错误文本块 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L126-L133 | 新增独立校验错误行(用 `StringToVisibility`) |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L136 | 按钮行 `Grid.Row` 5 → 6 |
+  | `tests/SmartDesktop.App.Tests/DialogValidationVisibilityTests.cs` | 新增,共 145 行 | 回归测试(11 项) |
+- **回滚方式**:`git revert <本次提交>`;或删除 `StringToVisibilityConverter.cs` 与 `DialogValidationVisibilityTests.cs` 后把 `DialogWindow.xaml` 的 `Grid.RowDefinitions` 改回 6 行、错误文本块塞回输入面板、按钮行改回 `Grid.Row="5"`、`Styles.xaml` 删掉 L14。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(**App 56 → 67** + Core 230)。
+  - 运行期自检(临时工程,不进仓库)8 类交互用例全部 PASS:普通确认 / 危险确认(Appearance=Danger)/ 输入 + 校验 / 选桌面 / 勾选图标 / 报告明细 40 行 / 单按钮提示 / **选桌面未选的校验错误**;125% 缩放下 7 类窗口均无未换行截断、40 行报告无溢出。
+  - 探针过程中另确认两项**非缺陷**事实,记录备查:(a) UIA `Invoke` 是**异步投递**,同步读状态会误判为「命令没执行」,必须排空 dispatcher 队列后再断言;(b) WPF-UI `ui:TextBox` 模板自带一个 `Collapsed` 的清除按钮(`Wpf.Ui.Input.RelayCommand<string>`),遍历视觉树时需排除,否则会误判按钮数量。
+- **未验证**:100% / 150% 缩放仍只有本机 125%;对话框**在真机有鼠标/键盘交互下**的观感未人工复核(本轮为 UIA 驱动)。
+
+### [E] 修复向导死锁：延迟解析 + 向导第 1 步解耦 + 提权子进程入口接线
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/E-ui`（基线 `main` @ `0ca5ccf`；已本地合入 `feature/B-shell` @ `0682114`，merge `413d33d`，**未推送**）
+- **改动原因**：
+  1. **死锁（首次启动进不了向导）**：未初始化 → 需要仓库根的契约取不到（`CoreServiceProvider.RequireRepositoryRoot()` 抛 `AppServicesUnavailableException("还没找到仓库位置，请先完成一次初始化。")`）→ 加载器 `TryAdd` 的 `catch (Exception) { return; }` 把异常吞成「组合根缺少以下能力」→ `App.OnStartup` 捕获后 `Shutdown()` → 向导永不可达 → 永远初始化不了。违反 4.1「首次启动进入向导」。
+  2. **即使加载器放行，第 1 步也会失败**：`ChooseRootStepViewModel` 无条件读 `Services.Settings`，而 `ISettingsStore` 工厂要 `RequireRepositoryRoot()`（`CoreServiceProvider.cs` L177-L180）。第 1 步本身就是「要建仓库」，设置却存放在仓库里。
+  3. **提权链路在真实进程里跑不通**：B 轨已交付 `CoreServiceProvider.RunElevatedApply(string[])`（B 轨报告明确「E 轨接线时用它」），但 App 侧 `--elevated-apply` 分支仍只弹窗说没接上。
+  4. **缺能力不做降级假实现**：契约面唯一未交付项 `ILibraryItemEditor`（组合根 L195 仍是 `throw NotYetDelivered("图标仓库治理", "C 轨")`）按验收方裁决**不在 E 侧做假实现**，改为产出 C 轨任务书（`.workbuddy/C轨任务书-ILibraryItemEditor.md`，不入库）。
+- **改动内容**：
+  1. **`LazyAppServices`（新增，共 202 行）**：实现 `IAppServices`。Core 契约属性在首次访问时经 `Func<Type, object>` 解析，**成功缓存、失败不缓存** —— 这是「向导第 1 步建好仓库后同一契约能重新解析成功」的关键；App 侧端口（`FileSystem` / `Shell` / `FolderPicker` / `Dialogs` / `ElevationPayloads` / `Windows`）构造期直接赋值；`DesktopLinks` 按需构造 `DesktopLinkEditorAdapter(Desktops)`；`CanResolve<T>()`（L164）供探测，不缓存失败、不抛异常。
+  2. **`AppServicesLoader`**：
+     - L96-L135：新增 `LoadForStartup(string[] args, IWindowHost windows)`，取代启动期 `Load` + `WithWindowHost`；Core 路径返回 `LazyAppServices`，`--services` 路径走 `WithWindowHost`；**仅**在组合根类型不存在或无创建入口时抛异常（未初始化不再是故障）。
+     - L137-L180：新增 `TryRunElevatedApply(string[] args, out int exitCode)`，按方法名反射调用 `CoreServiceProvider.RunElevatedApply(string[])`（App 不得引用 `ElevatedApplyRunner`，8.4）。
+     - L182-L220：`WithWindowHost` 由 `App.xaml.cs` 私有方法迁入。
+     - L222-L274：新增 `ResolveFromCore`，按**接口类型**遍历属性 / 字段 / 无参方法取值（ADR-17：不依赖成员名）。
+     - L276-L300：新增 `TryInvoke`，解包 `TargetInvocationException`，保留组合根面向用户的中文文案。
+     - 原 `Load(string[])`（L55）保留，供测试兼容。
+  3. **`App.xaml.cs`**：
+     - L44-L50：`--elevated-apply` 分支由「弹窗说没接上」改为 `TryRunElevatedApply` + `Shutdown(exitCode)`。
+     - L63-L70：`_windowHost` 提前创建，改用 `LoadForStartup(args, _windowHost)` 装配。
+     - L87-L88：**移除 `OnStartup` 中的 `ShowFloatingBall()`**（悬浮球与主窗口都依赖仓库根），改由启动流程后段创建。
+     - L123-L172：`RunStartupFlowAsync` 重构为「健康检查 → 未初始化则**先走向导**（此时不建悬浮球/主窗口）→ 重新检查 → 仍未初始化则提示并 `Shutdown()` → 已初始化才回退 / 建悬浮球 / 显示主窗口」。
+     - L177-L194：新增 `TryCheckHealthAsync`，`catch (AppServicesUnavailableException)` 返回 `null`（未初始化不是故障）。
+     - `ShowFloatingBall()` 增加 `_ballWindow is not null` 幂等守卫。
+  4. **`ChooseRootStepViewModel`**：
+     - L161-L173 / L175：新增 `TryReadSettings()` 与 `TryReadCurrentRootPath()`，`catch (AppServicesUnavailableException)` 返回 `null`，显式区分「还没有」与「读到了」。
+     - L83：`ApplyLoaded` 改用 `TryReadCurrentRootPath() ?? string.Empty`。
+     - L93-L155：`CommitAsync` 顺序调整为 校验路径 → `TryReadSettings()`（可空）→ 冲突判定仅在 `existing is not null` 时进行（否则交给 `RepositoryInitializer` 读本地状态指针判定）→ `Services.Repository.TryInitialize(...)` → **仓库建好后**才读 `Services.Settings.Current` 落盘 `RootPath` / `OriginalDesktopPath`。
+  5. **测试**：`LazyAppServicesTests`（新增，共 249 行，7 例）—— 取不到时仅在访问时抛、App 侧端口不依赖仓库、**失败不缓存故后续可成功**、成功会缓存、`DesktopLinks` 转发、`CanResolve` 不缓存失败，以及「未初始化下第 1 步仍能建仓库并落盘设置」。`FakeRepositoryInitializer` 新增 `Initialized` 事件（L754-L768），模拟「仓库建好后本地状态指针才有 rootPath」（ADR-14）。
+  6. **`DesktopLinkEditorAdapter`（新增，共 44 行）**：此前端口接线遗留的未提交文件，本次一并入库（`LazyAppServices.DesktopLinks` 依赖它）。
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Composition/LazyAppServices.cs` | 新增，共 202 行 | 延迟解析的 `IAppServices` |
+  | `src/SmartDesktop.App/Services/DesktopLinkEditorAdapter.cs` | 新增，共 44 行 | 端口接线遗留文件入库 |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | L96-L300 | 新增 `LoadForStartup` / `TryRunElevatedApply` / `WithWindowHost` / `ResolveFromCore` / `TryInvoke` |
+  | `src/SmartDesktop.App/App.xaml.cs` | L44-L50、L63-L70、L87-L88、L123-L194 | 提权入口接线、延迟加载、悬浮球延后创建、`TryCheckHealthAsync` |
+  | `src/SmartDesktop.App/ViewModels/Wizard/ChooseRootStepViewModel.cs` | L83、L93-L155、L161-L175 | 第 1 步与「仓库是否存在」解耦 |
+  | `tests/SmartDesktop.App.Tests/LazyAppServicesTests.cs` | 新增，共 249 行 | 7 例延迟解析不变量 |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L754-L768 | `FakeRepositoryInitializer.Initialized` 事件 |
+- **回滚方式**：`git revert <hash>`。若需单独回滚：删除 `LazyAppServices.cs` / `DesktopLinkEditorAdapter.cs` / `LazyAppServicesTests.cs` 三个新增文件；`AppServicesLoader.cs` 删除 L96-L300 的五个新成员并还原 L388-L548 的装配分支；`App.xaml.cs` 还原 L44-L50 为原弹窗分支、恢复 `OnStartup` 中的 `ShowFloatingBall()`、还原 L123-L194 为原 `RunStartupFlowAsync`；`ChooseRootStepViewModel.cs` 还原 L83 / L93-L175 为无条件读 `Services.Settings` 的原实现；`FakeServices.cs` 删除 L754-L768。
+- **验证**：
+  - `dotnet build SmartDesktop.sln`：**0 错误 0 警告**。
+  - `dotnet test SmartDesktop.sln`：App **63 通过 / 0 失败**（基线 56 + 新增 7）；Core **251 通过 / 0 失败**（B 轨基线，未回退）。
+- **注意事项**：
+  1. **未推送**（未获授权）。本分支基于 `main` @ `0ca5ccf` + B-shell `0682114`（本地 merge `413d33d`）；B 轨此后已把 `0682114` 与三条真机验收提交推进进 `main`（现 `66b643a`，领先 `origin/main` 15 个提交、同样未推送），本分支尚未合入这三条（它们只改 DEVLOG）。
+  2. **UAC 真机验收已由 B 轨在 `main` 上完成**：`dd4704a`（提权子进程删公共桌面项 15/15 通过）→ `bde86ab`（UAC 弹窗交互确认）→ `66b643a`（R-03 取消路径通过，9.1 与 R-03 全部签收）。本条记录撰写时该结论尚未进入本分支，故正文按当时状态描述。
+  3. `ILibraryItemEditor` 仍无实现：链接库页 6 处、桌面页 2 处、向导第 4 步 1 处调用在真实组合根下会抛「图标仓库治理这项能力还没装上」。任务书已产出，待 C 轨交付。
+  4. 延迟解析**不得**改为「启动期一次性解析」：失败不缓存是向导能走通的前提。
+  5. F 轨（打包安装）按验收方要求继续暂缓。
+
+---
+
+### [E] 文档同步:把 WPF-UI 落地结果写入 8.6 / 8.3 / README
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:前两条记录只覆盖了 ADR-021、8.2 依赖表、0.3 台账与代码本身,**8.6「WPF 实现约束」、8.3 目录树、README 仍停留在引入 WPF-UI 之前的状态**,与实现不一致。按铁律「代码与文档冲突时以文档为准」,文档缺口必须补齐,否则后续验收会把现状判为缺陷(例如「窗口基类应为 `Window`」「主题应由自建字典提供」)。
+- **改动内容**:
+  1. **8.6 补 5 条实现约束**:悬浮球保持原生 `Window` 不套 `ui:FluentWindow`(ADR-21 决策 6);主窗口 / 向导 / 对话框用 `ui:FluentWindow`,控件外观由 `ui:ControlsDictionary` 接管、自有样式只作覆盖层;窗口背景效果(Mica / Acrylic)**必须**配合 `ExtendsContentIntoTitleBar=True` + `ui:TitleBar`,否则 WPF-UI 抛 `InvalidOperationException`,模态小窗默认不启用背景效果;主题统一走 `ApplicationThemeManager`,旧画刷键经 `Resources/ThemeBridge.xaml` 以 `DynamicResource` 映射;不引入 MVVM 框架与 DI 容器,且**不因 WPF-UI 放宽**「App 层不得 P/Invoke、不得引用 Core 实现类」约束。
+  2. **8.3 目录树**:App 子树补 `Ports/`、`Services/`、`Composition/`、`Converters/`,`Resources/` 说明改为 `Styles / ThemeBridge / Overrides`,`Views/` 标注悬浮球为原生 `Window`、其余三窗口为 `ui:FluentWindow`;`tests/` 补 `SmartDesktop.App.Tests`(9.5);新增 `licenses/`。
+  3. **README**:技术栈行补 `WPF-UI 4.3.0(MIT,ADR-21)`;仓库结构补 `tests/SmartDesktop.App.Tests`、`licenses/`、`THIRD-PARTY-NOTICES.md`;「许可」段由「待定」改为「本项目许可:待定 + 第三方组件声明」——**不替项目决定自身许可**。
+  4. 本提交**未改任何代码**,`src/` 与 `tests/` 零改动。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L740-L753 | 8.3 目录树:App 子树、tests、licenses 同步实际结构 |
+  | `DESIGN.md` | L859-L865 | 8.6 补 5 条 WPF-UI 实现约束(原 5 条保留,未删改) |
+  | `README.md` | L6 | 技术栈行补 WPF-UI 4.3.0 |
+  | `README.md` | L124-L141 | 仓库结构补 App.Tests / licenses / THIRD-PARTY-NOTICES.md |
+  | `README.md` | L164-L168 | 许可段补第三方组件声明 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号还原 `DESIGN.md` 与 `README.md`。本条只改文档,回滚不影响编译与测试。
+- **验证**:全文检索确认 `WPF-UI` / `ADR-21` 在 0.3 台账、8.2、8.3、8.6、`docs/adr/ADR-021-*.md`、`README.md`、`THIRD-PARTY-NOTICES.md` 七处表述一致;8.6 原有 5 条与 8.2 的 Shell 约束原文未删改;复跑 `dotnet build` 0 错误 0 警告、`dotnet test` 全绿(确认文档改动未影响构建)。
+
+---
+
+### [E] 窗口与控件迁移到 WPF-UI:三窗口换 FluentWindow,按钮 / 输入框换 ui 控件(悬浮球不动)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:ADR-21 落地第二步。上一步只切了主题体系,本步把窗口外壳与高频控件换成 WPF-UI,让界面真正获得 Fluent 观感;**悬浮球按 ADR-21 决策 6 保持原生 `Window` 不动**。
+- **改动内容**:
+  1. 三个窗口根元素 `<Window>` → `<ui:FluentWindow>`,对应 code-behind 基类 `Window` → `FluentWindow`(`using Wpf.Ui.Controls;`)。
+  2. **主窗口**启用 Mica + 自绘标题栏:`WindowBackdropType="Mica"` + `ExtendsContentIntoTitleBar="True"`,根 `Grid` 新增第 0 行放 `<ui:TitleBar Grid.Row="0" Title="SmartDesktop" />`,原三行整体下移(健康提示条 0→1、主体 1→2、底部状态条 2→3)。
+  3. **向导与对话框不启用 Mica**:WPF-UI 要求背景效果必须配合 `ExtendsContentIntoTitleBar`,模态小窗保留系统标题栏更简单,故只换窗口基类与控件。
+  4. 34 个 `<Button>` → `<ui:Button>`(主窗口 25 / 向导 6 / 对话框 2 / 状态条 1),样式映射 `PrimaryButtonStyle`→`Appearance="Primary"`、`SecondaryButtonStyle`→`"Secondary"`、`DangerButtonStyle`→`"Danger"`;6 个 `<TextBox>` → `<ui:TextBox`。`ComboBox` / `CheckBox` / `ProgressBar` 保持 WPF 原生类型(外观由 WPF-UI 控件字典统一改写)。
+  5. 对话框「确认」按钮的危险态:由内联 `Style` + `DataTrigger` 改为 `Appearance="{Binding IsDangerous, Converter={StaticResource BoolToAppearance}}"`,新增 `Converters/BoolToAppearanceConverter.cs`(避免依赖 WPF-UI 默认样式键的 `StaticResource` 解析时机)。
+  6. 新增 `Resources/Overrides.xaml`(合并在 WPF-UI 字典之后):给 `ui:Button` 补回 `Margin="0,0,8,0"`——原间距由自建按钮样式提供,不补回同一行按钮会贴在一起。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Views/MainWindow.xaml` | L1-L521 | 根换 `ui:FluentWindow`;Mica + 自绘标题栏;25 个按钮 / 4 个输入框换 ui 控件 |
+  | `src/SmartDesktop.App/Views/MainWindow.xaml.cs` | L4、L15 | 新增 `using Wpf.Ui.Controls;`,基类改 `FluentWindow` |
+  | `src/SmartDesktop.App/Views/WizardWindow.xaml` | L1-L206 | 根换 `ui:FluentWindow`(无 Mica);6 按钮 / 1 输入框 |
+  | `src/SmartDesktop.App/Views/WizardWindow.xaml.cs` | L4、L14 | 同上 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L1-L146 | 根换 `ui:FluentWindow`(无 Mica);2 按钮 / 1 输入框;确认按钮改转换器绑定 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml.cs` | L3、L14 | 同上 |
+  | `src/SmartDesktop.App/Controls/OperationStatusBar.xaml` | L1-L39 | 1 个按钮换 `ui:Button` |
+  | `src/SmartDesktop.App/Converters/BoolToAppearanceConverter.cs` | 新增,共 28 行 | 布尔 → `ControlAppearance`(危险态用 Danger) |
+  | `src/SmartDesktop.App/Resources/Overrides.xaml` | 新增,共 16 行 | `ui:Button` 间距覆盖层 |
+  | `src/SmartDesktop.App/Resources/Styles.xaml` | L12 | 注册 `BoolToAppearance` 转换器资源 |
+  | `src/SmartDesktop.App/App.xaml` | L19-L20 | 末尾合并 `Resources/Overrides.xaml` |
+- **回滚方式**:`git revert <本次提交>`;或按上表逐文件还原(三个窗口根元素与 code-behind 基类、按钮 / 输入框标签与 `Appearance`、删除 `Overrides.xaml` 与 `BoolToAppearanceConverter.cs`、去掉 `App.xaml` 末尾字典与 `Styles.xaml` L12)。悬浮球文件本提交未触碰,回滚无影响。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **App 56 + Core 230 全绿**(测试都在 ViewModel 层,未受控件替换影响)。
+  - 运行期冒烟(`--services` 注入内存假实现,不碰真实桌面):主窗口路径进程存活、窗口标题 `SmartDesktop`、stderr 为空;向导路径(`SMARTDESKTOP_FAKE_NOT_INITIALIZED=1`)进程存活、stderr 为空。
+  - **踩坑**:首次冒烟直接崩溃——`InvalidOperationException: Cannot apply backdrop effect if ExtendsContentIntoTitleBar is false`(`FluentWindow.OnBackdropTypeChanged`)。即 WPF-UI 用背景效果必须自绘标题栏,主窗口已按此补 `ExtendsContentIntoTitleBar` + `TitleBar`,向导 / 对话框改为不启用 Mica。
+  - **未验证**:对话框实际弹出效果(需人工交互触发)、Mica 在 Windows 11 上的实际观感与 Windows 10 降级效果、100% / 150% 缩放布局;9 处 `CardBorderStyle` 的 `Border` 尚未迁到 `ui:Card`(`Card` 是 `ContentControl`,需逐处去掉 `BorderBrush` / `BorderThickness` / `CornerRadius`),留作后续。
+
+---
+
+### [E] 接入 WPF-UI 基础:主题体系切换 + 许可副本(ADR-21 落地第一步)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(自 `52ac29d` 切出,独立 worktree)
+- **改动原因**:按 ADR-21 引入 `WPF-UI` 4.3.0,并按所有者裁决把主题体系改为 WPF-UI 的 `ThemesDictionary` + `ApplicationThemeManager`,替换原先自建的 `Theme.Light.xaml` / `Theme.Dark.xaml` 与字典替换式 `ThemeManager`。本提交只做基础设施与主题,**不改窗口基类与控件**(悬浮球与三窗口的控件迁移另起一条),以便分步验证。
+- **改动内容**:
+  1. `SmartDesktop.App.csproj` 新增 `<PackageReference Include="WPF-UI" Version="4.3.0" />`(钉死版本:4.2.0 / 4.1.0 / 4.0.x / 3.x 多数被标 deprecated)。
+  2. `App.xaml` 合并顺序为 `Resources/Styles.xaml` → `Resources/ThemeBridge.xaml` → `ui:ThemesDictionary` → `ui:ControlsDictionary`;WPF-UI 字典放最后,使其隐式控件样式优先生效,自有带键样式与转换器仍可用。
+  3. 新增 `Resources/ThemeBridge.xaml`:把既有 14 个自定义画刷键名映射到 WPF-UI 主题 **Color** 资源,全部 `DynamicResource`,因此主题切换不需要改任何视图;强调色与悬浮球底色保留为应用固定值(WPF-UI 未提供可别名的强调色 Color 资源)。键名已用探针程序对 4.3.0 的 `ThemesDictionary`(443 个键)逐个核验。
+  4. 删除 `Resources/Theme.Light.xaml` / `Theme.Dark.xaml`;`Services/ThemeManager.cs` 改为调用 `ApplicationThemeManager.Apply(theme, WindowBackdropType.None, true)`,系统主题仍走注册表读取;主题枚举继续用 `SmartDesktop.Core.Models.AppTheme`(A2 已落地)。
+  5. 新增 `THIRD-PARTY-NOTICES.md` 与 `licenses/WPF-UI-LICENSE.md`、`licenses/WPF-UI-ThirdPartyNotices.txt`(直接取自 NuGet 包内文件),满足 MIT 署名要求。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/SmartDesktop.App.csproj` | L18 | 新增 `PackageReference` WPF-UI 4.3.0 |
+  | `src/SmartDesktop.App/App.xaml` | L1-L21 | 新增 `xmlns:ui` 与四个合并字典 |
+  | `src/SmartDesktop.App/Resources/ThemeBridge.xaml` | 新增,共 35 行 | 旧画刷键名 → WPF-UI 主题资源 |
+  | `src/SmartDesktop.App/Resources/Theme.Light.xaml` | 删除(共 20 行) | 由 WPF-UI 主题字典取代 |
+  | `src/SmartDesktop.App/Resources/Theme.Dark.xaml` | 删除(共 20 行) | 同上 |
+  | `src/SmartDesktop.App/Services/ThemeManager.cs` | L1-L58 | 重写:改用 `ApplicationThemeManager`(原 73 行) |
+  | `THIRD-PARTY-NOTICES.md` | 新增,共 14 行 | 第三方组件声明 |
+  | `licenses/WPF-UI-LICENSE.md` | 新增,共 21 行 | MIT 许可副本(取自 NuGet 包) |
+  | `licenses/WPF-UI-ThirdPartyNotices.txt` | 新增,共 124 行 | WPF-UI 传递依赖声明(取自 NuGet 包) |
+- **回滚方式**:`git revert <本次提交>`;或删除 `licenses/`、`THIRD-PARTY-NOTICES.md`、`Resources/ThemeBridge.xaml`,还原 `App.xaml`(去掉 `xmlns:ui` 与两个 WPF-UI 字典)、还原 `ThemeManager.cs` 与两个 `Theme.*.xaml`,并从 csproj 移除 L18 的 `PackageReference`。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **App 56 + Core 230 全绿**。
+  - 运行期冒烟(资源字典只在运行时暴露问题):以 `--services <SmartDesktop.App.Tests.dll>` 注入内存假实现启动,进程存活 12 秒未崩溃,主窗口标题 `SmartDesktop`,随后主动结束进程。
+  - **未验证**:浅色 / 深色实际配色观感与 100% / 150% 缩放布局(需人工看图);本提交未改窗口基类与控件,`FluentWindow` / `TitleBar` / `ui:*` 控件的迁移在下一条记录。
+
+---
+
+### [E] 引入 WPF-UI:ADR-021 + DESIGN 8.2 第三方依赖改白名单
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(自 `52ac29d` 切出,独立 worktree;另一路 E 轨工作正在 `sd-eui-wt` 进行,故另开分支避免互相踩踏)
+- **改动原因**:项目所有者决定用 [WPF-UI](https://github.com/lepoco/wpfui) 优化现有 UI 观感。8.2 原条款「第三方依赖**仅**允许 `Microsoft.VisualBasic.Core`」与引入第三方 NuGet 冲突,按铁律先改文档再改代码。所有者裁决:8.2 该条款的原始动机是「避免用户装完本程序还要再装第三方依赖」,而 8.7 的单文件自包含发布会把依赖一起打包,**该顾虑不成立**,故改为白名单。
+- **改动内容**:
+  1. 新增 `docs/adr/ADR-021-wpf-ui-appearance-dependency.md`:核验事实(WPF-UI 4.3.0 / MIT / 包内 `net8.0-windows7.0`,NuGet 判定 `net10.0-windows` 兼容 / net8+ 依赖仅 `WPF-UI.Abstractions >= 4.3.0` / 4.2.0、4.1.0、4.0.x、3.x 多数标 deprecated)、八条决策(白名单、Shell 约束不变、仅限 App 层、保留 MIT 许可副本、依赖必须随单文件发布打包、**悬浮球保持原生 Window**、主题改用 WPF-UI 体系、版本升级须留痕)、备选方案与回滚方式。
+  2. `DESIGN.md` 8.2 依赖表「第三方依赖」行改为白名单表述,并在 8.2 补充说明后追加「UI 外观库例外(ADR-21)」段(适用范围、打包前提、悬浮球例外)。
+  3. `DESIGN.md` 0.3 台账新增 ADR-21 行。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `docs/adr/ADR-021-wpf-ui-appearance-dependency.md` | 新增,共 64 行 | 第三方 UI 库白名单决策 |
+  | `DESIGN.md` | L61 | 0.3 台账新增 ADR-21 行 |
+  | `DESIGN.md` | L719 | 8.2「第三方依赖」行改为白名单 |
+  | `DESIGN.md` | L724 | 8.2 补充说明后追加「UI 外观库例外(ADR-21)」段 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号还原 `DESIGN.md` 三处并删除 ADR-021 文件。本条**只改文档,未改任何代码**,回滚不影响编译与测试。
+- **验证**:全文检索确认 `ADR-21` / `ADR-021` 在 0.3 台账、8.2 正文与 `docs/adr/` 三处编号一致;8.2 的 Shell 约束原文保持不变;未触碰 `src/` 与 `tests/` 任何代码(工作区 `git status` 仅含本条涉及文件)。
+
+---
+
+### [E] 同步 main:端口与模型去重,改用 A2 冻结的正式契约
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui`
+- **改动原因**:`feature/E-ui` 落后 main 19 个提交。A2 已按 ADR-17 / ADR-18 把 E 轨提出的缺口冻结为 Core 正式契约(`IWindowStyleService` / `ILibraryItemEditor` / `IRepositoryInitializer` 三个接口 + `AppTheme` / `LibraryReconcileReport` 两个模型),E 轨在 `App/Ports` 与 `App/Services` 内的临时定义与正式契约重名,同步后产生歧义引用(CS0104)。
+- **改动内容**:
+  1. 同步 main(19 个提交);DEVLOG 冲突按提交时间精确归并 —— E 侧条目(18:50:42)插入 main 侧 `df08fdc`(18:58)与 `76dda36`(18:45)之间,两侧条目零丢失,共 33 条。
+  2. 删除 3 个已被 Core 契约取代的端口(`App/Ports/IWindowStyleService.cs` / `ILibraryItemEditor.cs` / `IRepositoryInitializer.cs`);删除前逐条比对成员签名,与 Core 版**完全一致**,直接改用 `SmartDesktop.Core.Contracts`。
+  3. 删除 `App/Ports/Models/LibraryReconcileReport.cs`,改用 Core 正式模型 —— 字段名不同,适配为 `MissingItems` → `MissingItemIds`、`UnregisteredFiles` → `OrphanFileNames`;Core 版无 `IsClean` 属性,改为在 ViewModel 内显式判空计数。
+  4. 删除 `App/Services/ThemeManager.cs` 内的 `AppTheme` 枚举(取值与 Core 版完全一致),统一用 `SmartDesktop.Core.Models.AppTheme`。
+  5. `FloatingBallWindow.xaml.cs` 补 `using SmartDesktop.Core.Contracts`。
+  6. 假实现补齐 A2 扩展的 `IDesktopService.SetShortcutIds` / `AddShortcuts`(测试侧跟齐契约面 v2)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Ports/IWindowStyleService.cs` | 删除 27 行 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/ILibraryItemEditor.cs` | 删除 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/IRepositoryInitializer.cs` | 删除 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/Models/LibraryReconcileReport.cs` | 删除 12 行 | 改用 Core 正式模型 |
+  | `src/SmartDesktop.App/Services/ThemeManager.cs` | L4、L7-L21 | 删 `AppTheme` 枚举,补 `using SmartDesktop.Core.Models` |
+  | `src/SmartDesktop.App/ViewModels/LibraryPageViewModel.cs` | L198-L210 | 字段名适配,`IsClean` 改为显式计数判断 |
+  | `src/SmartDesktop.App/Views/FloatingBallWindow.xaml.cs` | L9 | 补 `using SmartDesktop.Core.Contracts` |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L245-L271 | `FakeDesktopService` 补 `SetShortcutIds` / `AddShortcuts` |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L473 | `NextReconcileReport` 改用无参构造 |
+  | `tests/SmartDesktop.App.Tests/LibraryPageViewModelTests.cs` | L177-L181 | 改用对象初始化器 |
+- **回滚方式**:`git revert <本次提交>`;或恢复 4 个被删文件,并把 ViewModel / 测试改回旧字段名与 `IsClean` 判断。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` **App 56 通过 + Core 230 通过,均 0 失败**。
+- **遗留(端口接线,未完成)**:
+  - 剩余 7 个 App 端口仍无真实实现:`IDesktopLinkEditor`、`IElevationPayloadWriter`、`IFileSystemProbe`、`IFolderPicker`、`IShellLauncher`、`IWindowHost`、`IDialogService`(仅此一个已有实现)。
+  - `IDesktopLinkEditor` 的职责已被 A2 的 `IDesktopService.SetShortcutIds` / `AddShortcuts` 覆盖(假实现里两者成员已重名),待去重。
+  - `IWindowStyleService` / `ILibraryItemEditor` 虽已是 Core 契约,但组合根仍为 `NotYetDelivered`(B 轨 / C 轨未交付),E 轨无法自行补齐。
+
+---
 ### [C] 实现 ILibraryItemEditor(链接库条目治理)+ links.json 读写门面 + 组合根接线
 
 - **提交**:与本条记录同一提交
@@ -670,6 +1052,28 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 ---
 
 
+### [E] 分支同步 main(09a7fbc)+ 清理重复的 ADR-017 草案
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui`(在独立 worktree 内 `git merge main`,未 rebase、未触碰共享工作区与 `main`)
+- **改动原因**:验收方指出两点 —— (1) `feature/E-ui` 基于 `6ef7061`,落后于已前进到 `09a7fbc` 的 `main`,集成前需按 9.6 第 7 条同步;(2) `main` 已受理 ADR-017(契约面 v2),E 分支内的草案文件会造成**同号两份 ADR**,合并时必须保留 `main` 的最终版本。
+- **改动内容**:
+  1. 合并 `main`:`DESIGN.md` 全部采用 `main` 版本(8.4「契约面 v2(ADR-17)」段、8.5 互操作层改 `Core/Native/**`、9.1 轨道表增列、9.6 新增第 8 条禁令);新增 `docs/wave2/D-TRACK-BRIEF.md`。
+  2. **删除** E 分支的 `docs/adr/ADR-017-e-track-missing-contracts.md`,保留 `main` 已受理的 `docs/adr/ADR-017-e-track-contract-gaps.md`(其正文即 E 轨现行稿 + 验收方裁决)。E 轨原条目中对该草案路径的引用以此条记录为准。
+  3. `DEVLOG.md` 冲突按「只增不删 + 最新在上」解决:`main` 的三条 DOC 记录在上,E 轨原条目在下,**两侧内容均未删改**。
+  4. 契约面 v2 尚未落到 `Core/Contracts`(A2 未交付),`App/Ports/**` 端口与测试假实现继续保留;**本提交未改任何 App 代码**。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `docs/adr/ADR-017-e-track-missing-contracts.md` | 删除(共 74 行) | E 轨草案,已被 `main` 的 `ADR-017-e-track-contract-gaps.md` 取代 |
+  | `DESIGN.md` | 合并 `main` | 采用 `main` 版本,无 E 轨改动 |
+  | `DEVLOG.md` | 本条 + 冲突解决 | 追加本条;`main` 三条与 E 轨原条目并存 |
+  | `docs/wave2/D-TRACK-BRIEF.md` | 合并 `main` 新增 | D 轨任务书(非 E 轨改动) |
+- **回滚方式**:`git revert <本次合并提交>`(会同时撤销本条记录以外的全部合并内容,慎用);或把分支重置回 `0116e08` 后重新合并 —— `git reset --hard 0116e08`(仅限本分支,不动 `main`)。仅需恢复草案文件时,从 `0116e08` 取出:`git show 0116e08:docs/adr/ADR-017-e-track-missing-contracts.md > docs/adr/ADR-017-e-track-missing-contracts.md`。
+- **验证**:合并后 worktree 内 `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(App 56 + Core 141);`docs/adr/` 下仅一份 ADR-017;`DEVLOG.md` 冲突标记为 0。
+
+---
+
 ### [C] C2:删除 C 轨重复 COM 声明,改用 Core/Native 唯一声明(ADR-16)
 
 > **本条由 B 轨代做,分支 `feature/C2-native` 为草案,未经 C 轨确认前不推进 `main`。**
@@ -819,6 +1223,121 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ---
 
+
+### [E] UI:悬浮球 + 主程序三页签 + 5 步初始化向导(Mock 先行,端口补契约缺口)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui`(自 `6ef7061` 切出,按 9.6 在独立 worktree 提交,未触碰共享工作区与 `main`)
+- **改动原因**:Wave 2 的 E 轨任务(9.1 / 9.3),交付 2.2 悬浮球、6.2 桌面页、6.3 快捷方式库页、6.4 设置页五组、4.x 五步初始化向导,并落实 6.5 文案规范、8.6(MVVM 手写 / `PerMonitorV2` / `Task.Run` + `IProgress` + 取消令牌)、2.2 单实例 Mutex。开工后逐条对照界面要求,发现 8.4 冻结的 11 个契约覆盖不到 8 处必需能力,按铁律未改 Core、未在 App 层写 P/Invoke / IO,改为 `App/Ports` 端口 + 测试假实现 + **ADR-017** 提案。
+- **改动内容**:
+  1. **启动编排(2.2 / 8.6)**:`App.xaml` 去掉 `StartupUri`,改由 `App.xaml.cs` 编排:单实例 Mutex(`Local\SmartDesktop.SingleInstance`,第二实例经命名管道 `SmartDesktop.SingleInstance.Activation` 转发参数后退出)→ 依赖装配(`AppServicesLoader`)→ 主题 → 悬浮球 → 健康检查(`RequiresFallback` 时 `TryRestoreOriginalDesktop`)→ 未初始化走向导 → 非 `--tray` 显示主窗口;`ShutdownMode = OnExplicitShutdown`;`--elevated-apply` 目前只提示未接入后退出。
+  2. **依赖装配(8.4 / ADR-11)**:`Composition/**` 定义 `IAppServices`(11 契约 + 10 端口)与 `AppServicesLoader.Load(args)`:优先 `--services <程序集>`,否则反射 `SmartDesktop.Core.Composition.CoreServiceProvider, SmartDesktop.Core`,按**接口类型**匹配 public 属性 / 字段 / 无参方法装配,**不引用任何实现类**;缺项抛 `AppServicesUnavailableException`(面向用户文案)。加载器契约已写入 ADR-017,供 A2 波次组合根对齐。
+  3. **契约缺口端口(ADR-017)**:`Ports/**` 10 个端口接口 + 7 个模型,覆盖 G1 窗口样式、G2 桌面清单写入、G3 链接库条目治理、G4 仓库初始化、G5 设置缺字段、G6 公共桌面放回、G7 清理残留、G8 公共桌面普通文件迁移;真实现留空,契约补齐后可整体删除。
+  4. **MVVM 基础设施(8.6)**:手写 `ObservableObject` / `RelayCommand<T>` / `AsyncRelayCommand` / `ViewModelBase`,不引入 MVVM 框架;`RunLongOperationAsync` 统一 `Task.Run` + `IProgress<ProgressInfo>` + `CancellationTokenSource`;ViewModel 不做 IO,弹窗全部走 `IDialogService` 抽象。
+  5. **悬浮球(2.2 / 5.2)**:48px 圆形窗口(`WindowStyle=None` / `AllowsTransparency=true` / `ShowInTaskbar=false` / `Topmost=true`),HWND 经 `WindowInteropHelper` 交给 `IWindowStyleService` 追加 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(App 层无裸 P/Invoke);鼠标进入 `Popup` 展开桌面列表(当前桌面高亮 + 显示名 + 快捷方式数),底部固定【管理桌面】;`DragMove()` 拖动,松手 `BallPlacementCalculator.Snap` 吸附最近屏幕边缘,位置按**停靠角 + 停靠边基准百分比**记录(v1 限主显示器,T-03)。
+  6. **主程序三页签(6.2 / 6.3 / 6.4)**:左侧导航 + 健康提示条 + 底部状态条。桌面页(指示条 / 切换 / 新建并勾选清单 / 重命名 / 两次确认删除含 `keepFiles` / 拖拽链接到桌面行);链接库页(更新链接库 / 检查图标 / 新建 / 移除所选 / 移除失效项 / 搜索 / 四种筛选 / 详情面板,进入时先做 7.2.5 轻量对账);设置页五组(每次改动立即 `ISettingsStore.Save`,缺字段项只展示说明不做假开关,清理残留只统计不删文件)。
+  7. **5 步向导(4.x)**:选仓库根 / 挪走大文件 / 收集快捷方式 / 公共桌面 / 建默认桌面;每步可回退(回退前先 `RollbackAsync`,步骤 2 用反向计划撤销),中断不破坏系统状态;`IProgress` 进度 + 取消令牌。
+  8. **文案规范(6.5)**:`ViewModels/Copy.cs` 集中全部面向用户文案,用"换到这套桌面""把桌面上的大文件挪走""快捷方式仓库""这个图标用不了了""所有人都能看到的桌面图标"等用户语言,不用内部术语。
+  9. **测试(9.1 / 9.5)**:`tests/SmartDesktop.App.Tests/**`(E 轨独立项目)内含 11 契约 + 10 端口的内存假实现与 `FakeAppServicesProvider`,**假实现不进 Core**;`SMARTDESKTOP_FAKE_NOT_INITIALIZED` 环境变量可手工走通向导路径。
+  10. **修掉的真 bug**:`BallPlacementCalculator.FromTopLeft` 原以左/上边距为百分比基准,`ToTopLeft` 以停靠角所在边为基准,右侧 / 底部停靠往返不一致(单测 `Snap_NearRightEdge` / `Snap_NearBottomEdge` 暴露)→ 统一为"以停靠边为基准 + 球心判断靠哪一侧"。
+- **涉及文件**:
+
+  实现(新增,`src/SmartDesktop.App/`,66 个文件,共 7730 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `app.manifest` | 新增,共 35 行 | `dpiAwareness=PerMonitorV2` / `longPathAware` / `asInvoker`(8.6 / 8.7) |
+  | `Composition/IAppServices.cs` | 新增,共 83 行 | 11 契约 + 10 端口聚合 |
+  | `Composition/AppServices.cs` | 新增,共 167 行 | 聚合实现 + 端口包装 |
+  | `Composition/IAppServicesProvider.cs` | 新增,共 21 行 | 装配来源抽象 |
+  | `Composition/AppServicesLoader.cs` | 新增,共 283 行 | `--services` / 反射组合根装配 |
+  | `Ports/IWindowStyleService.cs` | 新增,共 27 行 | G1 窗口样式 |
+  | `Ports/IDesktopLinkEditor.cs` | 新增,共 27 行 | G2 桌面清单写入 |
+  | `Ports/ILibraryItemEditor.cs` | 新增,共 47 行 | G3 链接库条目治理 |
+  | `Ports/IRepositoryInitializer.cs` | 新增,共 23 行 | G4 仓库初始化 |
+  | `Ports/IFileSystemProbe.cs` | 新增,共 22 行 | 磁盘 / 目录探测 |
+  | `Ports/IShellLauncher.cs` | 新增,共 17 行 | 打开目标位置 |
+  | `Ports/IFolderPicker.cs` | 新增,共 16 行 | 选目录抽象 |
+  | `Ports/IDialogService.cs` | 新增,共 52 行 | 确认 / 输入 / 报告 / 选择桌面 / 选链接 |
+  | `Ports/IElevationPayloadWriter.cs` | 新增,共 29 行 | 提权 payload 落盘 |
+  | `Ports/IWindowHost.cs` | 新增,共 22 行 | 窗口创建抽象 |
+  | `Ports/Models/*.cs`(7 个) | 新增,共 124 行 | `RootCandidate` / `LibraryReconcileReport` / `ConfirmRequest` / `InputRequest` / `ChooseDesktopRequest` / `LinkPickerRequest` / `ReportRequest` |
+  | `ViewModels/ObservableObject.cs` | 新增,共 48 行 | 手写 `INotifyPropertyChanged` |
+  | `ViewModels/RelayCommand.cs` | 新增,共 78 行 | 同步命令 |
+  | `ViewModels/AsyncRelayCommand.cs` | 新增,共 71 行 | 异步命令(暴露 `ExecuteAsync` 供测试等待) |
+  | `ViewModels/ProgressInfo.cs` | 新增,共 8 行 | 进度模型 |
+  | `ViewModels/ViewModelBase.cs` | 新增,共 148 行 | 长耗时操作统一入口 |
+  | `ViewModels/Copy.cs` | 新增,共 54 行 | 6.5 文案常量 |
+  | `ViewModels/MainViewModel.cs` | 新增,共 194 行 | 三页签宿主 |
+  | `ViewModels/DesktopsPageViewModel.cs` | 新增,共 467 行 | 6.2 桌面页 |
+  | `ViewModels/DesktopRowViewModel.cs` | 新增,共 139 行 | 行内命令 |
+  | `ViewModels/LibraryPageViewModel.cs` | 新增,共 674 行 | 6.3 快捷方式库页 |
+  | `ViewModels/LibraryItemViewModel.cs` | 新增,共 83 行 | 库条目 |
+  | `ViewModels/SettingsPageViewModel.cs` | 新增,共 379 行 | 6.4 设置页五组 |
+  | `ViewModels/FloatingBallViewModel.cs` | 新增,共 165 行 | 悬浮球 + `BallDesktopItem` |
+  | `ViewModels/DialogViewModel.cs` | 新增,共 197 行 | 对话框 VM |
+  | `ViewModels/WizardViewModel.cs` | 新增,共 241 行 | 向导编排(5 步 / 回退 / 中断) |
+  | `ViewModels/Wizard/WizardStepViewModel.cs` | 新增,共 123 行 | 步骤基类 + `WizardContext` / `StepOutcome` |
+  | `ViewModels/Wizard/ChooseRootStepViewModel.cs` | 新增,共 156 行 | 步骤 1 |
+  | `ViewModels/Wizard/MoveFilesStepViewModel.cs` | 新增,共 316 行 | 步骤 2(含反向计划回退) |
+  | `ViewModels/Wizard/CollectShortcutsStepViewModel.cs` | 新增,共 104 行 | 步骤 3 |
+  | `ViewModels/Wizard/PublicDesktopStepViewModel.cs` | 新增,共 264 行 | 步骤 4 |
+  | `ViewModels/Wizard/CreateDefaultDesktopStepViewModel.cs` | 新增,共 187 行 | 步骤 5 |
+  | `Views/MainWindow.xaml` | 新增,共 515 行 | 导航 + 三页签 + 状态条 |
+  | `Views/MainWindow.xaml.cs` | 新增,共 113 行 | 拖拽手势(无 P/Invoke) |
+  | `Views/FloatingBallWindow.xaml` | 新增,共 125 行 | 悬浮球 + `Popup` + 右键菜单 |
+  | `Views/FloatingBallWindow.xaml.cs` | 新增,共 162 行 | `DragMove` + 吸附 + 提交位置 |
+  | `Views/WizardWindow.xaml` | 新增,共 206 行 | 5 步隐式 `DataTemplate` |
+  | `Views/WizardWindow.xaml.cs` | 新增,共 60 行 | 上一步 / 下一步 / 中断 |
+  | `Views/DialogWindow.xaml` | 新增,共 155 行 | 通用对话框窗口 |
+  | `Views/DialogWindow.xaml.cs` | 新增,共 36 行 | 对话框宿主 |
+  | `Services/BallPlacementCalculator.cs` | 新增,共 209 行 | 吸附 + 百分比往返(含 bug 修复) |
+  | `Services/SingleInstance.cs` | 新增,共 175 行 | Mutex + 命名管道转发 |
+  | `Services/DialogService.cs` | 新增,共 159 行 | `IDialogService` 实现 |
+  | `Services/WindowHost.cs` | 新增,共 90 行 | `Configure(Func<Window>, Func<Window>)` 破循环构造 |
+  | `Services/ThemeManager.cs` | 新增,共 90 行 | 主题切换(本次运行内) |
+  | `Services/FileSystemProbe.cs` | 新增,共 133 行 | 磁盘 / 目录探测 |
+  | `Services/ElevationPayloadWriter.cs` | 新增,共 83 行 | payload 落盘 |
+  | `Services/FolderPickerService.cs` | 新增,共 36 行 | `Microsoft.Win32.OpenFolderDialog` |
+  | `Services/ShellLauncherService.cs` | 新增,共 41 行 | 打开目标位置 |
+  | `Resources/Styles.xaml` | 新增,共 132 行 | 全局样式 |
+  | `Resources/Theme.Light.xaml` / `Theme.Dark.xaml` | 新增,各 20 行 | 主题色板 |
+  | `Controls/OperationStatusBar.xaml`(.cs) | 新增,共 38 / 20 行 | 长耗时操作状态条 |
+  | `Converters/InverseBooleanConverter.cs` | 新增,共 21 行 | 布尔取反 |
+
+  测试(新增,`tests/SmartDesktop.App.Tests/`,8 个文件,共 1816 行):
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `SmartDesktop.App.Tests.csproj` | 新增,共 29 行 | `UseWPF=true` + xUnit 17.14.1 / 2.9.3 / 3.1.4 |
+  | `Fakes/FakeServices.cs` | 新增,共 770 行 | 11 契约 + 10 端口内存假实现 + `FakeBundle` / `FakeAppServicesProvider` |
+  | `BallPlacementTests.cs` | 新增,共 110 行 | 吸附 / 百分比往返 |
+  | `DesktopsPageViewModelTests.cs` | 新增,共 171 行 | 桌面页 |
+  | `LibraryPageViewModelTests.cs` | 新增,共 220 行 | 链接库页 |
+  | `SettingsPageViewModelTests.cs` | 新增,共 146 行 | 设置页 |
+  | `WizardViewModelTests.cs` | 新增,共 222 行 | 向导五步与回退 |
+  | `AppServicesLoaderTests.cs` | 新增,共 148 行 | 装配 + 对话框 VM |
+
+  修改 / 删除 / 文档:
+
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/App.xaml` | L1-L16 | 重写:去掉 `StartupUri`,合并 `Resources/Styles.xaml`(原 8 行空壳) |
+  | `src/SmartDesktop.App/App.xaml.cs` | L1-L183 | 重写:启动编排(原 15 行空壳) |
+  | `src/SmartDesktop.App/SmartDesktop.App.csproj` | L9-L10 | 新增 `<ApplicationManifest>app.manifest</ApplicationManifest>` |
+  | `src/SmartDesktop.App/MainWindow.xaml` | 删除 L1-L8 | A 轨空壳,由 `Views/MainWindow.xaml` 取代 |
+  | `src/SmartDesktop.App/MainWindow.xaml.cs` | 删除 L1-L15 | 同上 |
+  | `SmartDesktop.sln` | L16-L17、L64-L75、L84 | 加入 `SmartDesktop.App.Tests` 项目(共 15 行) |
+  | `docs/adr/ADR-017-e-track-missing-contracts.md` | 新增,共 74 行 | G1 ~ G8 契约缺口 + 端口方案 + 组合根加载器契约。起草时编号 ADR-014,先后与台账 ADR-14 / ADR-15 及 DOC 轨新登记的 ADR-16(原生互操作层)冲突,最终定为 ADR-017;**0.3 台账登记行待 DOC 轨补写**(E 轨不改 `DESIGN.md`) |
+
+- **回滚方式**:E 轨改动尚未提交,整体回滚 = 删除 `src/SmartDesktop.App/{Composition,Controls,Converters,Ports,Resources,Services,ViewModels,Views}/` 与 `app.manifest`、删除 `tests/SmartDesktop.App.Tests/`、删除 `docs/adr/ADR-017-e-track-missing-contracts.md`,并把上表「修改 / 删除」四行还原(`App.xaml` / `App.xaml.cs` 回到 8 / 15 行空壳、还原 `MainWindow.xaml(.cs)`、删掉 csproj L9-L10 与 sln L16-L17 / L64-L75 / L84);本条 DEVLOG 记录保留(只增不删)。提交后回滚用 `git revert <hash>`。
+- **验证**:
+  - 仓库根目录 `dotnet build` 当前失败:`src/SmartDesktop.Core/Shortcuts/ShortcutParser.cs(60,20) error CS0030`(`ShellLinkCoClass` → `IShellLinkW`),属 **C 轨在途改动**,E 轨不触碰;改用 `git archive HEAD` 隔离副本验证本轨。
+  - 隔离副本:`dotnet build` **0 错误 0 警告**;`dotnet test` **56 通过 / 0 失败**(App.Tests 全部用例)。
+  - 真机(125% 缩放,`AppliedDPI=120`)两次启动均正常起窗不崩溃:已初始化 → 主窗口 + 悬浮球;`SMARTDESKTOP_FAKE_NOT_INITIALIZED=1` → 向导;验证后已清理进程。
+  - **未验证**:100% 与 150% 缩放布局(本机仅 125%,需人工复核 9.4 的缩放验收);与 B / C / D 真实实现的联调(当前全部走测试假实现)。
+
+---
 
 ### [DOC] C 轨验收后续:ADR-16 原生互操作层收敛、7.3.1 相对路径回退语义澄清
 
