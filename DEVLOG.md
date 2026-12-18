@@ -62,6 +62,77 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 实现 IFileMigrationService 与 IDesktopService(迁移归档 + 桌面增删改查切换)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`(基线 `main` = `bbf2be1`)
+- **改动原因**:D 轨任务书(`docs/wave2/D-TRACK-BRIEF.md`)。`IFileMigrationService`(4.3 / 7.6)此前无实现;
+  `IDesktopService` 按 ADR-10 归 D 轨实现(5.3 切换、5.6 删除归档);ADR-17 追加的清单写入成员
+  `SetShortcutIds` / `AddShortcut` 由 D 轨实现。
+- **改动内容**:
+  1. **迁移基础设施**:
+     - `LongPath`:7.8 统一 `\\?\` 前缀(含 UNC → `\\?\UNC\`),以及等价判断与去前缀。
+     - `TargetPathResolver`:4.3 同名冲突加 ` (2)` / ` (3)` 序号;冲突判定同时覆盖磁盘已有项与
+       **本次计划内已分配的目标名**(两个源目录各有同名文件时不会互相覆盖)。
+     - `FileMover`:7.6 同卷 `File.Move` / `Directory.Move`,跨卷 `Microsoft.VisualBasic.FileIO.FileSystem`;
+       **失败后回查源是否仍在** —— 源在则判失败且保留原文件、清理本次产生的残缺目标;
+       源已消失而目标完整则判成功;两者皆无则给最高级别告警。移动原语抽成
+       `IFileMoveBackend` / `PhysicalFileMoveBackend`,使"跨卷搬到一半失败"可在单卷测试机上验证。
+     - `MigrationSnapshot`:4.7 状态快照 + 反向回退;**原路径被占用时提示且不覆盖**。
+     - `MigrationLog`:7.7 破坏性操作先写意图日志;按任务书约定只在 D 轨自己目录内提供最小实现,
+       **未新建 `Core/Diagnostics/**`**(归 B2 轨)。
+  2. **`FileMigrationService`**:
+     - `Plan`:只读扫描非 `.lnk` 项,`.url` 单列为 `NetworkShortcut`,默认全选可逐项取消;
+       公共桌面项标 `RequiresElevation`;计划阶段即分配好不冲突的 `PlannedTargetPath`。
+     - `Execute`:按**每项的 `PlannedTargetPath`** 落盘(ADR-17 记载的 E 轨实现假设);
+       单项失败不中断整批;公共桌面项合并为一次提权 payload(ADR-15 的 `moveToFile` + `targetDirectory`);
+       UAC 被拒 → `IsCancelled` → 该项降级为"留在公共桌面"(R-03);无提权能力时同样降级,绝不绕过权限。
+  3. **`DesktopService`**:
+     - `Create` 按 ADR-12 定名(显示名可重名、目录名唯一加序号、`新建桌面n` 取最小可用 n、
+       保留名 `links` / `files` / `.smartsd` 避开);默认清单取当前桌面(以 settings 为准,3.3)。
+     - `Rename` 只改显示名不动目录名(3.1)。
+     - `Delete` 严格按 5.6 顺序:备份全部 `.lnk` 进 links(`ILibraryService.Upsert` 并记录来源路径)
+       → `keepFiles` 为真则归档非快捷方式文件到 `files\<同名>`(已存在加时间戳后缀)
+       → 删桌面文件夹与 JSON 条目 → 删的是当前桌面则切默认桌面。
+       **备份或归档有失败项时抛 `IOException` 中止删除**,避免丢数据。文件仓库桌面不可删除。
+     - `SwitchTo` 严格按 5.3 六步:校验(存在且可写,用即建即删探针)→ C 轨 `DesktopLinkSynchronizer`
+       同步 → B 轨 `TrySetDesktopPath` → B 轨刷新(**不重启 explorer**)→ 更新**两个** `currentDesktopId`
+       → 第 3 / 4 步失败时把桌面路径改回切换前的值。
+     - `SetShortcutIds` / `AddShortcut`:写清单落盘;当前桌面受影响时立即同步一次(2.3 治理流)。
+     - `desktops.json` 状态为 `Corrupted` / `UnsupportedVersion` 时拒绝写入,不覆盖原文件(3.5)。
+- **涉及文件**(全部为新增):
+  | 文件 | 行数 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/MigrationLog.cs` | 新增,共 84 行 | 7.7 最小日志入口(不新建 `Core/Diagnostics`) |
+  | `src/SmartDesktop.Core/Migration/LongPath.cs` | 新增,共 109 行 | 7.8 `\\?\` 长路径前缀 |
+  | `src/SmartDesktop.Core/Migration/TargetPathResolver.cs` | 新增,共 68 行 | 4.3 同名冲突序号 |
+  | `src/SmartDesktop.Core/Migration/FileMover.cs` | 新增,共 332 行 | 7.6 同卷 / 跨卷移动 + 失败保留原文件 |
+  | `src/SmartDesktop.Core/Migration/MigrationSnapshot.cs` | 新增,共 108 行 | 4.7 状态快照与回退 |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 新增,共 566 行 | `IFileMigrationService` 实现 + ADR-15 payload 形状 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | 新增,共 750 行 | `IDesktopService` 实现 + ADR-17 两成员 |
+  | `tests/SmartDesktop.Core.Tests/Migration/MigrationFakes.cs` | 新增,共 181 行 | D 轨自用假实现(不引入 Mock 框架) |
+  | `tests/SmartDesktop.Core.Tests/Migration/FileMigrationServiceTests.cs` | 新增,共 328 行 | 迁移 12 个用例 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | 新增,共 438 行 | 桌面 19 个用例 |
+- **未改动**:`Core/Contracts/**`、`Core/Models/**`、`Core/Native/**`、`Core/Diagnostics/**`(未新建)、
+  `App/**`、`SmartDesktop.Core.csproj`(见下方说明)。
+- **`Microsoft.VisualBasic.Core` 依赖说明**:任务书允许在 `Core.csproj` 加一条 `PackageReference`。
+  实测 **NuGet 上不存在 `Microsoft.VisualBasic.Core` 这个包 ID**(404),而
+  `Microsoft.VisualBasic.Core.dll` 已随 .NET 10 共享框架(`Microsoft.NETCore.App.Ref`)提供,
+  `Microsoft.VisualBasic.FileIO.FileSystem` 在 `net10.0-windows` 下可直接引用且编译通过。
+  因此**未修改 csproj**,A2 轨无需再处理这一条。
+- **回滚方式**:全部为新增文件,`git revert <hash>` 或直接删除上表 10 个文件即可;
+  未修改任何既有文件,回滚不会影响 A / B / C 三轨的交付。
+- **验证**:
+  - `dotnet build`:**0 错误 0 警告**。
+  - `dotnet test`:**177 通过 / 0 失败**(基线 146 + D 轨 31)。
+  - 破坏性场景(同名冲突、跨卷失败保留原文件、文件被占用、Delete 备份与归档、SwitchTo 回滚)
+    **全部在临时目录构造,未触碰真实桌面**;系统桌面路径与 Shell 刷新走假实现,未改动真实系统状态。
+- **四项自检**:
+  - 未越界写入他轨目录:仅写 `Core/Migration/**`、`Core/Desktops/**` 与对应测试子目录。
+  - 未引入第三方依赖:`csproj` 未改动。
+  - App 层无 P/Invoke:未触碰 `App/**`;D 轨目录内无任何 P/Invoke / COM 声明。
+  - Core 未引用 WPF 命名空间。
+
 ### [DOC] B 轨真机验收第 1 项通过:切桌面后图标立即刷新(用户肉眼确认)
 
 - **提交**:与本条记录同一提交
