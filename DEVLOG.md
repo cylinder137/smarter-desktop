@@ -62,6 +62,30 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 文档同步:把 WPF-UI 落地结果写入 8.6 / 8.3 / README
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:前两条记录只覆盖了 ADR-021、8.2 依赖表、0.3 台账与代码本身,**8.6「WPF 实现约束」、8.3 目录树、README 仍停留在引入 WPF-UI 之前的状态**,与实现不一致。按铁律「代码与文档冲突时以文档为准」,文档缺口必须补齐,否则后续验收会把现状判为缺陷(例如「窗口基类应为 `Window`」「主题应由自建字典提供」)。
+- **改动内容**:
+  1. **8.6 补 5 条实现约束**:悬浮球保持原生 `Window` 不套 `ui:FluentWindow`(ADR-21 决策 6);主窗口 / 向导 / 对话框用 `ui:FluentWindow`,控件外观由 `ui:ControlsDictionary` 接管、自有样式只作覆盖层;窗口背景效果(Mica / Acrylic)**必须**配合 `ExtendsContentIntoTitleBar=True` + `ui:TitleBar`,否则 WPF-UI 抛 `InvalidOperationException`,模态小窗默认不启用背景效果;主题统一走 `ApplicationThemeManager`,旧画刷键经 `Resources/ThemeBridge.xaml` 以 `DynamicResource` 映射;不引入 MVVM 框架与 DI 容器,且**不因 WPF-UI 放宽**「App 层不得 P/Invoke、不得引用 Core 实现类」约束。
+  2. **8.3 目录树**:App 子树补 `Ports/`、`Services/`、`Composition/`、`Converters/`,`Resources/` 说明改为 `Styles / ThemeBridge / Overrides`,`Views/` 标注悬浮球为原生 `Window`、其余三窗口为 `ui:FluentWindow`;`tests/` 补 `SmartDesktop.App.Tests`(9.5);新增 `licenses/`。
+  3. **README**:技术栈行补 `WPF-UI 4.3.0(MIT,ADR-21)`;仓库结构补 `tests/SmartDesktop.App.Tests`、`licenses/`、`THIRD-PARTY-NOTICES.md`;「许可」段由「待定」改为「本项目许可:待定 + 第三方组件声明」——**不替项目决定自身许可**。
+  4. 本提交**未改任何代码**,`src/` 与 `tests/` 零改动。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L740-L753 | 8.3 目录树:App 子树、tests、licenses 同步实际结构 |
+  | `DESIGN.md` | L859-L865 | 8.6 补 5 条 WPF-UI 实现约束(原 5 条保留,未删改) |
+  | `README.md` | L6 | 技术栈行补 WPF-UI 4.3.0 |
+  | `README.md` | L124-L141 | 仓库结构补 App.Tests / licenses / THIRD-PARTY-NOTICES.md |
+  | `README.md` | L164-L168 | 许可段补第三方组件声明 |
+  | `DEVLOG.md` | 本条 | 本条记录 |
+- **回滚方式**:`git revert <本次提交>`;或按上表行号还原 `DESIGN.md` 与 `README.md`。本条只改文档,回滚不影响编译与测试。
+- **验证**:全文检索确认 `WPF-UI` / `ADR-21` 在 0.3 台账、8.2、8.3、8.6、`docs/adr/ADR-021-*.md`、`README.md`、`THIRD-PARTY-NOTICES.md` 七处表述一致;8.6 原有 5 条与 8.2 的 Shell 约束原文未删改;复跑 `dotnet build` 0 错误 0 警告、`dotnet test` 全绿(确认文档改动未影响构建)。
+
+---
+
 ### [E] 窗口与控件迁移到 WPF-UI:三窗口换 FluentWindow,按钮 / 输入框换 ui 控件(悬浮球不动)
 
 - **提交**:与本条记录同一提交

@@ -737,14 +737,20 @@ SmartDesktop.sln
 │  │  ├─ Sync/                       扫描、去重、同步、报告
 │  │  ├─ Migration/                  文件迁移、桌面删除归档、备份
 │  │  └─ Diagnostics/                日志
-│  ├─ SmartDesktop.App/             net10.0-windows, WPF
-│  │  ├─ Views/                      FloatingBall, MainWindow, Wizard
+│  ├─ SmartDesktop.App/             net10.0-windows, WPF + WPF-UI 4.3.0(ADR-21)
+│  │  ├─ Views/                      FloatingBall(原生 Window), MainWindow / Wizard / Dialog(ui:FluentWindow)
 │  │  ├─ ViewModels/                 MVVM,手写 INotifyPropertyChanged,不引入 MVVM 框架
+│  │  ├─ Ports/                      契约缺口端口 + 请求模型(ADR-17)
+│  │  ├─ Services/                   端口实现、主题管理、单实例、悬浮球位置计算
+│  │  ├─ Composition/                组合根装配(AppServicesLoader,只按接口反射)
 │  │  ├─ Controls/                   可复用控件
-│  │  └─ Resources/                  样式、主题、文案资源
+│  │  ├─ Converters/                 值转换器
+│  │  └─ Resources/                  Styles / ThemeBridge(旧画刷键 → WPF-UI 主题资源)/ Overrides
 │  └─ SmartDesktop.Bootstrapper/    可选:提权子进程独立入口(v1 可与 App 共用 exe,用参数区分)
 ├─ tests/
-│  └─ SmartDesktop.Core.Tests/      xUnit,覆盖 Storage / Shortcuts / Sync
+│  ├─ SmartDesktop.Core.Tests/      xUnit,覆盖 Storage / Shortcuts / Sync
+│  └─ SmartDesktop.App.Tests/       xUnit,ViewModel 与端口假实现(9.5)
+├─ licenses/                        第三方许可副本(WPF-UI,MIT)
 ├─ installer/
 │  └─ SmartDesktop.iss              Inno Setup 脚本
 └─ docs/
@@ -850,9 +856,13 @@ public interface ISettingsStore
 
 - MVVM,ViewModel 不出现 UI 逻辑;View 不写业务判断。
 - 弹窗一律用 MVVM 对话框服务抽象,便于自动化测试与后续换壳。
-- 悬浮球窗口:`WindowStyle=None`、`AllowsTransparency=True`、`ShowInTaskbar=False`、`Topmost=True`,并追加扩展窗口样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(避免抢焦点与在 Alt-Tab 中出现)。
+- 悬浮球窗口:`WindowStyle=None`、`AllowsTransparency=True`、`ShowInTaskbar=False`、`Topmost=True`,并追加扩展窗口样式 `WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW`(避免抢焦点与在 Alt-Tab 中出现)。**悬浮球保持原生 `Window`,不套用 `ui:FluentWindow`**(ADR-21 决策 6:其标题栏与 Mica / Acrylic 机制与上述约束冲突)。
+- 主窗口 / 向导 / 对话框使用 WPF-UI 的 `ui:FluentWindow`(ADR-21);控件外观统一由 `ui:ControlsDictionary` 接管,自有样式只作覆盖层(`Resources/Overrides.xaml`),不与 WPF-UI 隐式样式争优先级。
+- 窗口背景效果(Mica / Acrylic)**必须**配合 `ExtendsContentIntoTitleBar=True` + `ui:TitleBar` 自绘标题栏,否则 WPF-UI 抛 `InvalidOperationException`;模态小窗(向导 / 对话框)默认不启用背景效果,保留系统标题栏。
+- 主题切换统一走 `ApplicationThemeManager`(WPF-UI),不自建明暗主题字典;旧画刷键名经 `Resources/ThemeBridge.xaml` 用 `DynamicResource` 映射到 WPF-UI 主题资源,保证切换主题不需要改视图。
 - 高 DPI:app.manifest 声明 `dpiAwareness=PerMonitorV2`;不混用 WinForms 缩放体系,避免两套 DPI 模型打架。
 - 长耗时操作(扫描、迁移、核验)在后台线程执行,UI 用进度条 + 日志流展示,保证悬浮球与主窗口不卡顿。
+- 不引入 MVVM 框架与 DI 容器(仍手写 `INotifyPropertyChanged`);不因 WPF-UI 放宽「App 层不得 P/Invoke、不得引用 Core 实现类」的约束。
 
 ### 8.7 打包与分发
 

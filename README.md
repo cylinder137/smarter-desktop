@@ -3,7 +3,7 @@
 让 Windows 桌面变成**可切换、可管理、可卸载**的形态：文件本体搬离 C 盘，桌面按场景分套，切换一次即可整套换装。
 
 > 目标平台：Windows 10 22H2 及以上 / Windows 11，x64
-> 技术栈：C# / .NET 10 / WPF / Inno Setup 6.x
+> 技术栈：C# / .NET 10 / WPF / Inno Setup 6.x；App 层外观使用 WPF-UI 4.3.0（MIT，ADR-21）
 
 ---
 
@@ -124,16 +124,19 @@ dotnet publish src/SmartDesktop.App -c Release -r win-x64 --self-contained true 
 SmartDesktop/
 ├─ src/
 │  ├─ SmartDesktop.Core/          核心库（不引用 WPF）
-│  ├─ SmartDesktop.App/           WPF 应用
+│  ├─ SmartDesktop.App/           WPF 应用（WPF-UI 4.3.0 外观，ADR-21）
 │  └─ SmartDesktop.Bootstrapper/  可选：提权子进程入口
 ├─ tests/
-│  └─ SmartDesktop.Core.Tests/    xUnit
+│  ├─ SmartDesktop.Core.Tests/    xUnit
+│  └─ SmartDesktop.App.Tests/     xUnit（ViewModel + 端口假实现，DESIGN 9.5）
+├─ licenses/                      第三方许可副本（WPF-UI，MIT）
 ├─ installer/
 │  └─ SmartDesktop.iss            Inno Setup 脚本
 ├─ docs/
 │  └─ adr/                        架构决策记录
 ├─ DESIGN.md                      设计文档（验收唯一参考）
 ├─ DEVLOG.md                      开发日志
+├─ THIRD-PARTY-NOTICES.md         第三方组件声明
 └─ README.md                      本文件
 ```
 
@@ -161,4 +164,6 @@ SmartDesktop/
 
 ## 许可
 
-待定。
+本项目许可：待定。
+
+第三方组件：App 层使用 [WPF-UI](https://github.com/lepoco/wpfui) 4.3.0（MIT），许可副本与传递依赖声明见 [`licenses/`](./licenses/) 与 [`THIRD-PARTY-NOTICES.md`](./THIRD-PARTY-NOTICES.md)；引入范围与前提见 DESIGN.md 8.2 与 ADR-21。
