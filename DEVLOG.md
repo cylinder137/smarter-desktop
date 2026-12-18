@@ -62,6 +62,43 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [B] 真机验收收官:R-03 取消路径通过(9.1 与 R-03 全部签收)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:上一条(`bde86ab`)已确认 UAC 弹窗正常路径,但 R-03「用户在 UAC 点「否」」的降级路径仍挂起。本轮由用户手动重跑同一探针,第 2 次 UAC 点「否」补齐。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。探针仍在 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),链路不变:`ElevationService.RunElevatedAsync` → `runas` → `--elevated-apply` → `CoreServiceProvider.RunElevatedApply`。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:33,用户手动运行,UAC 点法 **是 / 否 / 是**):
+  - **探针输出与事前按代码推导的预期逐条一致**,断言结果 **4 PASS / 6 FAIL**。此处的 6 条 FAIL **正是 R-03 的验收证据**,不是缺陷:
+    | 断言 | 结果 | 解读 |
+    | --- | --- | --- |
+    | `UAC 未被取消` | FAIL | ✅ 目标项:`IsCancelled=True` |
+    | `result 文件已回写` | FAIL | ✅ 子进程从未启动,`ResultFile=(null)` |
+    | `逐项结果数量 = 5` | FAIL | ✅ `Operations` 为空,0 项被执行 |
+    | `A 已从公共桌面移除` | FAIL | ✅ **A 仍在** —— 取消后无半执行状态 |
+    | `B 已从公共桌面移除` | FAIL | ✅ **B 仍在** |
+    | `退出码 = 1` | FAIL | ✅ 实为 `1223`(`ERROR_CANCELLED`) |
+    | `LOCKED 仍保留` / `OUTSIDE 仍保留` / `整体 IsSuccess = false` / `每个失败项都带原因` | PASS | 正常(后两条对空集合平凡为真) |
+  - **返回值**:`IsCancelled=True`、`ExitCode=1223`、`IsSuccess=False`、`ErrorMessage="已取消提权，相关项将保留在公共桌面。"`、`ResultFile=(null)`、`成功 0 / 失败 0`。
+  - **日志证据**(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`):`14:33:53.531 [INTENT] RunElevated` → `14:33:55.460 [WARN] 用户拒绝了 UAC 提权。`(1.93 s 空档 = 对话框等待用户点「否」),**其后无任何「提权子进程启动」日志** —— 子进程从未被创建,证明取消路径下没有任何操作被偷偷执行。
+  - 取消分支由 `ElevationService` 捕获 `Win32Exception`(NativeErrorCode `1223` = `ShellConstants.ErrorCancelled`)返回,**不抛异常**,调用方可直接读 `IsCancelled` 降级(7.5 / R-03);返回对象的 `Operations` 为默认空列表,不会空引用。
+  - 清理阶段(第 3 次 UAC 点「是」)正常完成,结束后公共桌面仅剩 `desktop.ini`,无 `SD-UAC-*` 残留。
+- **9.1 B 轨验收现状**:
+  | 项 | 状态 | 依据 |
+  | --- | --- | --- |
+  | 切桌面后图标立即刷新 | ✅ 通过 | `e3e3d3c`,19:26 用户肉眼确认 |
+  | 提权子进程能删公共桌面项 | ✅ 通过 | `dd4704a` 15/15 |
+  | UAC 弹窗交互(正常路径) | ✅ 通过 | `bde86ab`,5.35 s 间隔 + 用户确认 |
+  | R-03 取消路径(点「否」) | ✅ **本轮通过** | 本条:`IsCancelled=True` + `1223` + A/B 未被删 + 无子进程启动日志 |
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 本轮探针断言写的是「正常路径」预期,故取消场景必然 FAIL 6 条;验收判据是 **`IsCancelled=True` + `ExitCode=1223` + `ResultFile=(null)` + A/B 仍在公共桌面** 四条同时成立,而非「全绿」。
+  2. 本机 UAC 现处于提示级别(`ConsentPromptBehaviorAdmin=5`、`PromptOnSecureDesktop=0`),**用户已决定保留现状**,本轮无需回滚。
+
 ### [B] 真机验收补完:UAC 弹窗交互确认(9.1 全部签收,R-03 仍挂起)
 
 - **提交**:与本条记录同一提交
