@@ -69,7 +69,7 @@ public sealed class DesktopService : IDesktopService
     /// <param name="store">JSON 存储（<c>desktops.json</c> 的唯一读写入口，3.5）。</param>
     /// <param name="rootPath">仓库根目录。</param>
     /// <param name="settings">设置存储（切换成功后更新 <c>settings.currentDesktopId</c>）。</param>
-    /// <param name="library">链接库服务（删除桌面前备份 .lnk，5.6 第 1 步）。</param>
+    /// <param name="library">链接库服务（删除桌面前备份 .lnk，5.6 第 3 步）。</param>
     /// <param name="parser">.lnk 解析器（备份时计算去重键）。</param>
     /// <param name="knownFolders">已知文件夹服务（切换系统桌面路径）。</param>
     /// <param name="refresh">Shell 刷新服务（两级刷新，不重启 explorer）。</param>
@@ -217,7 +217,7 @@ public sealed class DesktopService : IDesktopService
             // 7.7：破坏性操作先写意图日志再执行。
             AppLog.Intent(AppLogCategories.Desktops, "DeleteDesktop", $"id={target.Id} path={target.Path} keepFiles={keepFiles}");
 
-            // 5.6 第 4 步（**前置到所有变更动作之前**）：删的是当前桌面 → 先切到备用桌面并确认成功。
+            // 5.6 第 2 步（**前置到所有变更动作之前**）：删的是当前桌面 → 先切到备用桌面并确认成功。
             //
             // 为什么必须排在备份与归档之前：
             //   备份会往 links 写副本、归档会把普通文件**移出**待删桌面——两者都是变更动作。
@@ -256,7 +256,7 @@ public sealed class DesktopService : IDesktopService
                 }
             }
 
-            // 5.6 第 1 步：备份该桌面全部 .lnk 进 links（缺失则补入并记录来源路径）。
+            // 5.6 第 3 步：备份该桌面全部 .lnk 进 links（缺失则补入并记录来源路径）。
             if (!BackupShortcuts(target))
             {
                 // AC-05 要求删除后全部 .lnk 可在 links 中找到；备份不全就不许往下删。
@@ -265,7 +265,7 @@ public sealed class DesktopService : IDesktopService
                     (deletedCurrent ? "注意：当前桌面已切换到备用桌面，待删桌面本身仍然保留。" : string.Empty));
             }
 
-            // 5.6 第 2~3 步：保留则归档非快捷方式文件到 files\<同名> 子目录。
+            // 5.6 第 4 步：保留则归档非快捷方式文件到 files\<同名> 子目录。
             if (keepFiles && !ArchiveNonShortcutFiles(target))
             {
                 // 归档有失败项时绝不能删桌面文件夹，否则就是丢数据（5.6 的"可恢复"承诺）。
@@ -274,7 +274,7 @@ public sealed class DesktopService : IDesktopService
                     (deletedCurrent ? "注意：当前桌面已切换到备用桌面，待删桌面本身仍然保留。" : string.Empty));
             }
 
-            // 5.6 第 3/4 步：删除桌面文件夹（此时系统桌面已不再指向它）。
+            // 5.6 第 4 步：删除桌面文件夹（此时系统桌面已不再指向它）。
             DeleteDirectory(target);
 
             // 5.6：删除 JSON 条目；链接库条目保留（其他桌面可能仍在用）。
@@ -521,7 +521,7 @@ public sealed class DesktopService : IDesktopService
                     && !string.IsNullOrWhiteSpace(known.FileName)
                     && File.Exists(Path.Combine(_linksDirectory, known.FileName)))
                 {
-                    // 5.6 第 1 步：links 中已有副本，无需补入。
+                    // 5.6 第 3 步：links 中已有副本，无需补入。
                     continue;
                 }
 

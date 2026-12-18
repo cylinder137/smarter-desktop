@@ -62,6 +62,35 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [D] 同步 main:切换 A2 正式提权 payload 模型 + 组合根接入桌面与迁移服务
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/D-migration`
+- **改动原因**:
+  1. A2 已落地 `ElevationPayload` / `ElevationOperation` / `ElevationOperationKinds`,D 轨此前在 `Core/Migration` 内自建临时 DTO(`MigrationElevation*`)以规避「不修改 Core/Models」的约束,现可移除。
+  2. 组合根仍把 `IDesktopService` / `IFileMigrationService` 设为 `NotYetDelivered`,D 轨实现已交付但未接线。
+  3. ADR-20 重排了 5.6 步骤号,实现侧注释需同步。
+- **改动内容**:
+  1. `WritePayload` 改用 A2 正式模型;删除 `MigrationElevationOperationKinds` / `MigrationElevationOperation` / `MigrationElevationPayload` 三个临时类型(-50 行)。JSON 形状与原临时 DTO 完全一致(`op` / `sourcePath` / `targetName` / `targetDirectory` / `operations`),子进程反序列化行为不变。
+  2. 组合根接入 D 轨实现:`IDesktopService` → `DesktopService`(7 参)、`IFileMigrationService` → `FileMigrationService`(3 参,注入 `IElevationService`);补 `using SmartDesktop.Core.Desktops` / `SmartDesktop.Core.Migration`。
+  3. 同步 ADR-20 的 5.6 步骤号:`DesktopService.cs` 6 处、`DesktopServiceTests.cs` 2 处注释 —— 备份 1→3、切换 4→2、归档 2~3→4、删目录 3/4→4、链接库条目保留「3 条」→5。
+  4. 更新组合根测试断言:D 轨两契约由「未交付抛异常」改为「能取到」;`IWindowStyleService` / `ILibraryItemEditor` 仍验证未交付不静默降级。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | L358-L372 | `WritePayload` 改用 `ElevationPayload` / `ElevationOperation` / `ElevationOperationKinds.MoveToFile` |
+  | `src/SmartDesktop.Core/Migration/FileMigrationService.cs` | 删除原 L578-L627 | 移除三个临时 DTO 类型 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L2、L4 | 补 `using SmartDesktop.Core.Desktops` / `Migration` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L171-L182 | 两契约由 `NotYetDelivered` 改为真实装配 |
+  | `src/SmartDesktop.Core/Desktops/DesktopService.cs` | L72、L220、L259、L268、L277、L524 | 5.6 步骤号注释同步 |
+  | `tests/SmartDesktop.Core.Tests/Desktops/DesktopServiceTests.cs` | L159、L223 | 5.6 步骤号注释同步 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | L84-L96、L145-L152 | D 轨契约断言改为「能取到」 |
+- **回滚方式**:`git revert <本次提交>`;或还原 `WritePayload` 用临时 DTO 并恢复三个类型定义,组合根两契约改回 `NotYetDelivered`,注释步骤号改回旧编号。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` **230 通过 / 0 失败**(main 基线 190 + D 轨 40)。
+- **遗留(跨轨缺口,需 B 轨补齐)**:D 生成的 payload 用 ADR-15 的 `moveToFile` op,但子进程 `ElevatedApplyRunner.ExecuteOperation` 当前**只接受 `MoveToLibrary`**,未知 op 一律拒绝;且不处理 `targetDirectory`(ADR-15 要求按本地状态指针校验白名单)。ADR-19 的 `restoreToPublicDesktop` 同样未实现。因此**公共桌面普通文件迁移在真实提权链路中仍跑不通** —— D 侧 payload 已按规范生成,缺的是子进程侧实现。本次未跨轨修改 `Core/Shell/**`。
+
+---
+
 ### [B] 健康检查接入本地状态指针:闭合 R-01 与 AC-03 回退链路
 
 - **提交**:与本条记录同一提交

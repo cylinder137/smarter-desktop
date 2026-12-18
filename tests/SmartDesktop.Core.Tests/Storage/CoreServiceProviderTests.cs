@@ -86,8 +86,11 @@ public sealed class CoreServiceProviderTests
         using var dir = new TempDirectory();
         var provider = CreateProvider(dir);
 
-        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.Desktops; });
-        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.FileMigration; });
+        // D 轨已交付：桌面管理与文件搬迁不再抛异常。
+        Assert.NotNull(provider.Desktops);
+        Assert.NotNull(provider.FileMigration);
+
+        // 仍未交付的能力按"缺项"处理，不静默降级。
         Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.WindowStyle; });
         Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.LibraryItemEditor; });
     }
@@ -142,9 +145,13 @@ public sealed class CoreServiceProviderTests
         Assert.True(slots.ContainsKey(typeof(ISettingsStore)));
         Assert.True(slots.ContainsKey(typeof(IRepositoryInitializer)));
 
+        // D 轨已交付：桌面管理与文件搬迁应能取到。
+        Assert.True(slots.ContainsKey(typeof(IDesktopService)));
+        Assert.True(slots.ContainsKey(typeof(IFileMigrationService)));
+
         // 未交付的能力按"缺项"处理，不静默降级。
-        Assert.False(slots.ContainsKey(typeof(IDesktopService)));
         Assert.False(slots.ContainsKey(typeof(IWindowStyleService)));
+        Assert.False(slots.ContainsKey(typeof(ILibraryItemEditor)));
     }
 
     private static CoreServiceProvider CreateProvider(TempDirectory dir) =>

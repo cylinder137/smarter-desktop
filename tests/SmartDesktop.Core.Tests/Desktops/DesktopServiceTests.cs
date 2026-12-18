@@ -156,7 +156,7 @@ public sealed class DesktopServiceTests
         Assert.Equal("OnlyHere.lnk", backedUp.FileName);
         Assert.True(File.Exists(Path.Combine(RepositoryLayout.GetLinksDirectory(harness.Root), "OnlyHere.lnk")));
 
-        // 5.6 第 1 步：补入时记录来源路径。
+        // 5.6 第 3 步：补入时记录来源路径。
         Assert.Contains(backedUp.SourcePaths, p =>
             string.Equals(p, Path.Combine(desktop.Path, "OnlyHere.lnk"), StringComparison.OrdinalIgnoreCase));
     }
@@ -220,7 +220,7 @@ public sealed class DesktopServiceTests
         Assert.DoesNotContain(harness.Service.GetDesktops(), d => d.Id == drop.Id);
         Assert.Contains(harness.Service.GetDesktops(), d => d.Id == keep.Id);
 
-        // 5.6 第 3 条：链接库条目保留。
+        // 5.6 第 5 步：链接库条目保留。
         Assert.Contains(harness.Library.GetItems(), i => i.Id == shared.Id);
     }
 

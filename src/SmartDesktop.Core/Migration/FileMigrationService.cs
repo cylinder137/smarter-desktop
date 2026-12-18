@@ -357,11 +357,14 @@ public sealed class FileMigrationService : IFileMigrationService
 
     private static string WritePayload(List<MigrationPlanItem> items, string targetDirectory)
     {
-        var payload = new MigrationElevationPayload
+        // A2 落地后改用正式模型（ElevationPayload / ElevationOperation / ElevationOperationKinds）。
+        // JSON 形状与 D 轨原临时 DTO 完全一致（op / sourcePath / targetName / targetDirectory），
+        // 子进程 ElevatedApplyRunner 的反序列化行为不变。
+        var payload = new ElevationPayload
         {
-            Operations = items.Select(item => new MigrationElevationOperation
+            Operations = items.Select(item => new ElevationOperation
             {
-                Op = MigrationElevationOperationKinds.MoveToFile,
+                Op = ElevationOperationKinds.MoveToFile,
                 SourcePath = item.SourcePath,
                 TargetName = Path.GetFileName(item.PlannedTargetPath),
                 TargetDirectory = targetDirectory
@@ -571,53 +574,4 @@ public sealed class FileMigrationService : IFileMigrationService
         return string.Equals(full, root, StringComparison.OrdinalIgnoreCase)
             || full.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
     }
-}
-
-/// <summary>
-/// D 轨提权 payload 的 <c>op</c> 取值（ADR-15）。
-/// </summary>
-/// <remarks>
-/// <c>Core/Models/ElevationOperationKinds</c> 归 A2 轨扩展；A2 落地前，D 轨在自己目录内
-/// 按 ADR-15 已批准的取值构造 payload，<strong>不修改 Core/Models</strong>。
-/// </remarks>
-internal static class MigrationElevationOperationKinds
-{
-    /// <summary>把公共桌面的普通文件移到目标目录（ADR-15）。</summary>
-    internal const string MoveToFile = "moveToFile";
-}
-
-/// <summary>
-/// D 轨提权 payload 中的一个操作（ADR-15 形状）。
-/// </summary>
-/// <remarks>
-/// 属性刻意声明为 public：<c>System.Text.Json</c> 默认只序列化 public 成员，
-/// 类型本身仍是 internal，不会扩大对外可见面。
-/// </remarks>
-internal sealed record MigrationElevationOperation
-{
-    /// <summary>操作类型。</summary>
-    [JsonPropertyName("op")]
-    public string Op { get; init; } = string.Empty;
-
-    /// <summary>源路径；必须位于公共桌面目录内，由子进程校验。</summary>
-    [JsonPropertyName("sourcePath")]
-    public string SourcePath { get; init; } = string.Empty;
-
-    /// <summary>目标文件名。</summary>
-    [JsonPropertyName("targetName")]
-    public string? TargetName { get; init; }
-
-    /// <summary>目标目录；必须落在子进程按本地状态指针校验的白名单内（ADR-15）。</summary>
-    [JsonPropertyName("targetDirectory")]
-    public string? TargetDirectory { get; init; }
-}
-
-/// <summary>
-/// D 轨提权 payload 文件内容（ADR-15 形状）。
-/// </summary>
-internal sealed record MigrationElevationPayload
-{
-    /// <summary>待执行的操作列表；同一子进程内批量执行，合并为一次 UAC。</summary>
-    [JsonPropertyName("operations")]
-    public List<MigrationElevationOperation> Operations { get; init; } = [];
 }

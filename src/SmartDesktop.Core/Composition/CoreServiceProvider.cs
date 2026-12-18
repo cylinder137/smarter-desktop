@@ -1,5 +1,7 @@
 using SmartDesktop.Core.Contracts;
+using SmartDesktop.Core.Desktops;
 using SmartDesktop.Core.Diagnostics;
+using SmartDesktop.Core.Migration;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Shell;
 using SmartDesktop.Core.Shortcuts;
@@ -166,8 +168,18 @@ public sealed class CoreServiceProvider
                 RepositoryLayout.GetSettingsFilePath(RequireRepositoryRoot()),
                 _localState),
             [typeof(IRepositoryInitializer)] = () => new RepositoryInitializer(_store, _localState),
-            [typeof(IDesktopService)] = () => throw NotYetDelivered("桌面管理", "D 轨"),
-            [typeof(IFileMigrationService)] = () => throw NotYetDelivered("文件搬迁", "D 轨"),
+            [typeof(IDesktopService)] = () => new DesktopService(
+                _store,
+                RequireRepositoryRoot(),
+                Resolve<ISettingsStore>(),
+                Resolve<ILibraryService>(),
+                Resolve<IShortcutParser>(),
+                Resolve<IKnownFolderService>(),
+                Resolve<IShellRefreshService>()),
+            [typeof(IFileMigrationService)] = () => new FileMigrationService(
+                RequireRepositoryRoot(),
+                Resolve<IKnownFolderService>(),
+                Resolve<IElevationService>()),
             [typeof(IWindowStyleService)] = () => throw NotYetDelivered("悬浮球窗口样式", "B 轨"),
             [typeof(ILibraryItemEditor)] = () => throw NotYetDelivered("图标仓库治理", "C 轨"),
         };
