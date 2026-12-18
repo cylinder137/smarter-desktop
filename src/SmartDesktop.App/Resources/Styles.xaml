@@ -10,6 +10,8 @@
     <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
     <conv:InverseBooleanConverter x:Key="InverseBool" />
     <conv:BoolToAppearanceConverter x:Key="BoolToAppearance" />
+    <!-- 字符串 → 可见性：内置 BooleanToVisibilityConverter 对 string 一律返回 Collapsed，不能用于文案。 -->
+    <conv:StringToVisibilityConverter x:Key="StringToVisibility" />
 
     <Style x:Key="PrimaryButtonStyle" TargetType="Button">
         <Setter Property="Padding" Value="14,7" />

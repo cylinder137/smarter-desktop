@@ -24,6 +24,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <!-- 正文 -->
@@ -41,11 +42,6 @@
                     Margin="0,12,0,0"
                     Visibility="{Binding IsInput, Converter={StaticResource BoolToVisibility}}">
             <ui:TextBox Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}" />
-            <TextBlock Text="{Binding ValidationError}"
-                       Margin="0,4,0,0"
-                       Foreground="{DynamicResource DangerBrush}"
-                       Style="{StaticResource HintTextStyle}"
-                       Visibility="{Binding ValidationError, Converter={StaticResource BoolToVisibility}}" />
         </StackPanel>
 
         <!-- 选择桌面 -->
@@ -128,8 +124,16 @@
             </ItemsControl>
         </ScrollViewer>
 
+        <!-- 校验错误：独立一行，输入 / 选桌面两种场景都要能显示 -->
+        <TextBlock Grid.Row="5"
+                   Text="{Binding ValidationError}"
+                   Margin="0,10,0,0"
+                   Foreground="{DynamicResource DangerBrush}"
+                   Style="{StaticResource HintTextStyle}"
+                   Visibility="{Binding ValidationError, Converter={StaticResource StringToVisibility}}" />
+
         <!-- 按钮 -->
-        <StackPanel Grid.Row="5"
+        <StackPanel Grid.Row="6"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Margin="0,16,0,0">

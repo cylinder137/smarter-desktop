@@ -62,6 +62,35 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 修复对话框校验错误文案永远不显示(运行期验证发现)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:按验收方要求「启动验证对话框交互效果后再合并」,写了一个临时自检程序(STA 线程 + 真实 `DialogService` → `DialogWindow` + UIA Invoke 真实点击,不走 Mock)跑 7 类对话框。**发现两处真实缺陷**,均导致校验失败原因对用户不可见 —— 用户填错时对话框既不关闭、又不说明原因:
+  1. `DialogWindow.xaml` 把内置 `BooleanToVisibilityConverter` 绑到了 `string?` 类型的 `ValidationError`,而该转换器对**非 `bool` 值一律返回 `Collapsed`**(实测:`null`/`true`/`false`/`"名字不能为空"`/`""` 五个样本中,三个非 bool 值全部返回 `Collapsed`)。因此「名字不能为空」这条错误**永远不会显示**。
+  2. 错误文本块嵌在 `IsInput` 面板内,而「先选一套桌面。」这条错误属于**选桌面**场景(`IsInput=false`),该面板恒为折叠 —— 即使修好转换器,这条错误**仍然永远看不到**。
+- **改动内容**:
+  1. 新增 `StringToVisibilityConverter`:非空(且非全空白)字符串 → `Visible`,空串 / `null` → `Collapsed`,`ConvertBack` 抛 `NotSupportedException`。
+  2. `Styles.xaml` 注册资源键 `StringToVisibility`。
+  3. `DialogWindow.xaml` 把校验错误文本块从输入面板**移出为独立一行**(新增第 7 个 `RowDefinition`),改用 `StringToVisibility`;按钮行相应从 `Grid.Row="5"` 改为 `Grid.Row="6"`。输入 / 选桌面两种场景的错误都能显示。
+  4. 新增回归测试 `DialogValidationVisibilityTests`:锁死内置转换器对 string 返回 `Collapsed` 的行为(防止回退)、`StringToVisibilityConverter` 四种输入、`Accept` 校验失败不关闭 / 通过则关闭、选桌面未选的错误、输入后错误自动清除。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Converters/StringToVisibilityConverter.cs` | 新增,共 31 行 | 字符串 → 可见性转换器 |
+  | `src/SmartDesktop.App/Resources/Styles.xaml` | L14 | 注册 `StringToVisibility` 资源键 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L20-L28 | `Grid.RowDefinitions` 由 6 行增至 7 行 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L39-L44 | 输入面板移除内嵌的错误文本块 |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L126-L133 | 新增独立校验错误行(用 `StringToVisibility`) |
+  | `src/SmartDesktop.App/Views/DialogWindow.xaml` | L136 | 按钮行 `Grid.Row` 5 → 6 |
+  | `tests/SmartDesktop.App.Tests/DialogValidationVisibilityTests.cs` | 新增,共 145 行 | 回归测试(11 项) |
+- **回滚方式**:`git revert <本次提交>`;或删除 `StringToVisibilityConverter.cs` 与 `DialogValidationVisibilityTests.cs` 后把 `DialogWindow.xaml` 的 `Grid.RowDefinitions` 改回 6 行、错误文本块塞回输入面板、按钮行改回 `Grid.Row="5"`、`Styles.xaml` 删掉 L14。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(**App 56 → 67** + Core 230)。
+  - 运行期自检(临时工程,不进仓库)8 类交互用例全部 PASS:普通确认 / 危险确认(Appearance=Danger)/ 输入 + 校验 / 选桌面 / 勾选图标 / 报告明细 40 行 / 单按钮提示 / **选桌面未选的校验错误**;125% 缩放下 7 类窗口均无未换行截断、40 行报告无溢出。
+  - 探针过程中另确认两项**非缺陷**事实,记录备查:(a) UIA `Invoke` 是**异步投递**,同步读状态会误判为「命令没执行」,必须排空 dispatcher 队列后再断言;(b) WPF-UI `ui:TextBox` 模板自带一个 `Collapsed` 的清除按钮(`Wpf.Ui.Input.RelayCommand<string>`),遍历视觉树时需排除,否则会误判按钮数量。
+- **未验证**:100% / 150% 缩放仍只有本机 125%;对话框**在真机有鼠标/键盘交互下**的观感未人工复核(本轮为 UIA 驱动)。
+
 ### [E] 文档同步:把 WPF-UI 落地结果写入 8.6 / 8.3 / README
 
 - **提交**:与本条记录同一提交
