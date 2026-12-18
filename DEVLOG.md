@@ -62,6 +62,40 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 同步 main:端口与模型去重,改用 A2 冻结的正式契约
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui`
+- **改动原因**:`feature/E-ui` 落后 main 19 个提交。A2 已按 ADR-17 / ADR-18 把 E 轨提出的缺口冻结为 Core 正式契约(`IWindowStyleService` / `ILibraryItemEditor` / `IRepositoryInitializer` 三个接口 + `AppTheme` / `LibraryReconcileReport` 两个模型),E 轨在 `App/Ports` 与 `App/Services` 内的临时定义与正式契约重名,同步后产生歧义引用(CS0104)。
+- **改动内容**:
+  1. 同步 main(19 个提交);DEVLOG 冲突按提交时间精确归并 —— E 侧条目(18:50:42)插入 main 侧 `df08fdc`(18:58)与 `76dda36`(18:45)之间,两侧条目零丢失,共 33 条。
+  2. 删除 3 个已被 Core 契约取代的端口(`App/Ports/IWindowStyleService.cs` / `ILibraryItemEditor.cs` / `IRepositoryInitializer.cs`);删除前逐条比对成员签名,与 Core 版**完全一致**,直接改用 `SmartDesktop.Core.Contracts`。
+  3. 删除 `App/Ports/Models/LibraryReconcileReport.cs`,改用 Core 正式模型 —— 字段名不同,适配为 `MissingItems` → `MissingItemIds`、`UnregisteredFiles` → `OrphanFileNames`;Core 版无 `IsClean` 属性,改为在 ViewModel 内显式判空计数。
+  4. 删除 `App/Services/ThemeManager.cs` 内的 `AppTheme` 枚举(取值与 Core 版完全一致),统一用 `SmartDesktop.Core.Models.AppTheme`。
+  5. `FloatingBallWindow.xaml.cs` 补 `using SmartDesktop.Core.Contracts`。
+  6. 假实现补齐 A2 扩展的 `IDesktopService.SetShortcutIds` / `AddShortcuts`(测试侧跟齐契约面 v2)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Ports/IWindowStyleService.cs` | 删除 27 行 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/ILibraryItemEditor.cs` | 删除 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/IRepositoryInitializer.cs` | 删除 | 改用 Core 契约 |
+  | `src/SmartDesktop.App/Ports/Models/LibraryReconcileReport.cs` | 删除 12 行 | 改用 Core 正式模型 |
+  | `src/SmartDesktop.App/Services/ThemeManager.cs` | L4、L7-L21 | 删 `AppTheme` 枚举,补 `using SmartDesktop.Core.Models` |
+  | `src/SmartDesktop.App/ViewModels/LibraryPageViewModel.cs` | L198-L210 | 字段名适配,`IsClean` 改为显式计数判断 |
+  | `src/SmartDesktop.App/Views/FloatingBallWindow.xaml.cs` | L9 | 补 `using SmartDesktop.Core.Contracts` |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L245-L271 | `FakeDesktopService` 补 `SetShortcutIds` / `AddShortcuts` |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | L473 | `NextReconcileReport` 改用无参构造 |
+  | `tests/SmartDesktop.App.Tests/LibraryPageViewModelTests.cs` | L177-L181 | 改用对象初始化器 |
+- **回滚方式**:`git revert <本次提交>`;或恢复 4 个被删文件,并把 ViewModel / 测试改回旧字段名与 `IsClean` 判断。
+- **验证**:`dotnet build` 0 错误 0 警告;`dotnet test` **App 56 通过 + Core 230 通过,均 0 失败**。
+- **遗留(端口接线,未完成)**:
+  - 剩余 7 个 App 端口仍无真实实现:`IDesktopLinkEditor`、`IElevationPayloadWriter`、`IFileSystemProbe`、`IFolderPicker`、`IShellLauncher`、`IWindowHost`、`IDialogService`(仅此一个已有实现)。
+  - `IDesktopLinkEditor` 的职责已被 A2 的 `IDesktopService.SetShortcutIds` / `AddShortcuts` 覆盖(假实现里两者成员已重名),待去重。
+  - `IWindowStyleService` / `ILibraryItemEditor` 虽已是 Core 契约,但组合根仍为 `NotYetDelivered`(B 轨 / C 轨未交付),E 轨无法自行补齐。
+
+---
+
 ### [D] 同步 main:切换 A2 正式提权 payload 模型 + 组合根接入桌面与迁移服务
 
 - **提交**:与本条记录同一提交

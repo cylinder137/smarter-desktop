@@ -241,6 +241,35 @@ public sealed class FakeDesktopService : IDesktopService
         error = null;
         return true;
     }
+
+    public void SetShortcutIds(string desktopId, IReadOnlyCollection<string> shortcutIds)
+    {
+        int index = _desktops.FindIndex(d => d.Id == desktopId);
+        if (index >= 0)
+        {
+            _desktops[index] = _desktops[index] with { ShortcutIds = shortcutIds.ToList() };
+        }
+    }
+
+    public void AddShortcuts(string desktopId, IReadOnlyCollection<string> shortcutIds)
+    {
+        int index = _desktops.FindIndex(d => d.Id == desktopId);
+        if (index < 0)
+        {
+            return;
+        }
+
+        List<string> merged = _desktops[index].ShortcutIds.ToList();
+        foreach (string id in shortcutIds)
+        {
+            if (!merged.Contains(id, StringComparer.Ordinal))
+            {
+                merged.Add(id);
+            }
+        }
+
+        _desktops[index] = _desktops[index] with { ShortcutIds = merged };
+    }
 }
 
 public sealed class FakeFileMigrationService : IFileMigrationService
@@ -441,7 +470,7 @@ public sealed class FakeLibraryItemEditor : ILibraryItemEditor
         _library = library;
     }
 
-    public LibraryReconcileReport NextReconcileReport { get; set; } = new([], []);
+    public LibraryReconcileReport NextReconcileReport { get; set; } = new();
 
     public int ReconcileCount { get; private set; }
 

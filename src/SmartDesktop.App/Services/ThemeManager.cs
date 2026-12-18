@@ -1,33 +1,16 @@
 using System.IO;
 using System.Windows;
 using Microsoft.Win32;
+using SmartDesktop.Core.Models;
 
 namespace SmartDesktop.App.Services;
-
-/// <summary>
-/// 界面主题（DESIGN.md 6.4 外观组）。
-/// </summary>
-/// <remarks>
-/// <c>AppSettings</c> 尚未建模主题字段（ADR-013 已定但 A 轨未落到模型），
-/// 因此当前主题只在本次运行内生效；字段补齐后改为落盘（ADR-014 提案）。
-/// </remarks>
-public enum AppTheme
-{
-    /// <summary>跟随系统。</summary>
-    System,
-
-    /// <summary>浅色。</summary>
-    Light,
-
-    /// <summary>深色。</summary>
-    Dark
-}
 
 /// <summary>
 /// 主题切换：替换 <see cref="Application.Resources"/> 中的主题字典。
 /// </summary>
 /// <remarks>
 /// 只做资源字典替换，不含业务逻辑；系统主题通过注册表读取（BCL，不涉及 P/Invoke）。
+/// 主题枚举统一用 <see cref="SmartDesktop.Core.Models.AppTheme"/>（A2 已落地，App 层不再自定义）。
 /// </remarks>
 public static class ThemeManager
 {

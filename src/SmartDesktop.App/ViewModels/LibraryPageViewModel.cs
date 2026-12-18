@@ -195,19 +195,19 @@ public sealed class LibraryPageViewModel : ViewModelBase
 
         await RefreshAsync().ConfigureAwait(true);
 
-        if (report is { IsClean: false })
+        if (report is not null && (report.MissingItemIds.Count > 0 || report.OrphanFileNames.Count > 0))
         {
             var lines = new List<string>();
 
-            if (report.MissingItems.Count > 0)
+            if (report.MissingItemIds.Count > 0)
             {
-                lines.Add($"有 {report.MissingItems.Count} 个图标在仓库里找不到文件了，已标记为{Copy.BrokenIcon}。");
+                lines.Add($"有 {report.MissingItemIds.Count} 个图标在仓库里找不到文件了，已标记为{Copy.BrokenIcon}。");
             }
 
-            if (report.UnregisteredFiles.Count > 0)
+            if (report.OrphanFileNames.Count > 0)
             {
-                lines.Add($"仓库里有 {report.UnregisteredFiles.Count} 个文件没登记过：");
-                lines.AddRange(report.UnregisteredFiles.Select(f => "· " + f));
+                lines.Add($"仓库里有 {report.OrphanFileNames.Count} 个文件没登记过：");
+                lines.AddRange(report.OrphanFileNames.Select(f => "· " + f));
             }
 
             _services.Dialogs.ShowReport(new ReportRequest(

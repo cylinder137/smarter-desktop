@@ -174,9 +174,11 @@ public sealed class LibraryPageViewModelTests
     public async Task Enter_ReportsInconsistencyWithoutTouchingFiles()
     {
         var bundle = new FakeBundle();
-        bundle.LibraryItems.NextReconcileReport = new Ports.Models.LibraryReconcileReport(
-            ["missing-id"],
-            ["stray.lnk"]);
+        bundle.LibraryItems.NextReconcileReport = new LibraryReconcileReport
+        {
+            MissingItemIds = ["missing-id"],
+            OrphanFileNames = ["stray.lnk"]
+        };
 
         var page = new LibraryPageViewModel(bundle.Services);
         await page.EnterAsync();

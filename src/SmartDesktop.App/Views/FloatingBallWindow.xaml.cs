@@ -6,6 +6,7 @@ using System.Windows.Threading;
 using SmartDesktop.App.Ports;
 using SmartDesktop.App.Services;
 using SmartDesktop.App.ViewModels;
+using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Models;
 
 namespace SmartDesktop.App.Views;
