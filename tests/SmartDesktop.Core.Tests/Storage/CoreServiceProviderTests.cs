@@ -30,6 +30,7 @@ public sealed class CoreServiceProviderTests
         typeof(IWindowStyleService),
         typeof(ILibraryItemEditor),
         typeof(IRepositoryInitializer),
+        typeof(ILegacyShortcutCleaner),
     ];
 
     [Fact]
@@ -79,6 +80,7 @@ public sealed class CoreServiceProviderTests
         Assert.NotNull(provider.Settings);
         Assert.NotNull(provider.RepositoryInitialization);
         Assert.NotNull(provider.LibraryItemEditor);
+        Assert.NotNull(provider.LegacyShortcutCleaner);
     }
 
     [Fact]
@@ -157,6 +159,9 @@ public sealed class CoreServiceProviderTests
 
         // C 轨已交付：链接库条目治理也能取到。
         Assert.True(slots.ContainsKey(typeof(ILibraryItemEditor)));
+
+        // C 轨已交付：旧桌面残留清理也能取到（6.4 / ADR-17 G7）。
+        Assert.True(slots.ContainsKey(typeof(ILegacyShortcutCleaner)));
     }
 
     private static CoreServiceProvider CreateProvider(TempDirectory dir) =>

@@ -110,6 +110,9 @@ public sealed class CoreServiceProvider
     /// <summary>仓库初始化（A2 轨实现，ADR-18 §5）。</summary>
     public IRepositoryInitializer RepositoryInitialization => Resolve<IRepositoryInitializer>();
 
+    /// <summary>清理旧桌面文件夹残留快捷方式（C 轨实现，6.4 / ADR-17 G7）。</summary>
+    public ILegacyShortcutCleaner LegacyShortcutCleaner => Resolve<ILegacyShortcutCleaner>();
+
     /// <summary>
     /// 提权子进程入口（B 轨实现，DESIGN.md 2.2 / 7.5）。
     /// </summary>
@@ -232,6 +235,7 @@ public sealed class CoreServiceProvider
                 Resolve<IElevationService>(),
                 Resolve<IKnownFolderService>(),
                 Resolve<ILibraryService>()),
+            [typeof(ILegacyShortcutCleaner)] = () => new LegacyShortcutCleaner(),
         };
     }
 
@@ -283,6 +287,7 @@ public sealed class CoreServiceProvider
         nameof(IWindowStyleService) => "悬浮球窗口样式",
         nameof(ILibraryItemEditor) => "图标仓库治理",
         nameof(IRepositoryInitializer) => "仓库初始化",
+        nameof(ILegacyShortcutCleaner) => "旧桌面残留清理",
         _ => contractType.Name,
     };
 }

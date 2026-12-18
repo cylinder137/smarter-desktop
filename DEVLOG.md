@@ -62,6 +62,29 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [C] 6.4 残留清理:新增 ILegacyShortcutCleaner(删除旧桌面 .lnk/.url)+ 组合根接线
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/C-sync-editor`
+- **改动原因**:6.4 设置页「清理旧桌面文件夹残留快捷方式」此前只有统计(`SettingsPageViewModel.RefreshLegacyCount`),`CleanupLegacy` 只弹「暂时还不能清理」,没有删除入口(ADR-017 G7,归属 C/D 轨)。补上 Core 侧删除能力,App 按钮留待 E 轨收口。
+- **改动内容**:
+  1. 新增契约 `ILegacyShortcutCleaner`:删除 `originalDesktopPath` 下残留的 .lnk / .url,返回 `LegacyCleanupReport`(DeletedCount / FailedCount / Errors / 起止时间)。
+  2. 新增模型 `LegacyCleanupReport`。
+  3. 新增实现 `LegacyShortcutCleaner`(Core/Sync):只删顶层 .lnk / .url,不动普通文件与子目录;路径为空/无效 → 0 删除 + 错误;文件夹不存在 → 0 删除不报错(与统计口径一致);单文件删除失败不中断,计入 FailedCount。
+  4. 组合根接线:`ILegacyShortcutCleaner` 工厂 + public 属性 + DisplayName。
+  5. 组合根测试:`ContractSurface` 增列 + 「能取到」断言;新增 `LegacyShortcutCleanerTests` 四例。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Contracts/ILegacyShortcutCleaner.cs` | 新增,共 15 行 | 契约 |
+  | `src/SmartDesktop.Core/Models/LegacyCleanupReport.cs` | 新增,共 20 行 | 报告模型 |
+  | `src/SmartDesktop.Core/Sync/LegacyShortcutCleaner.cs` | 新增,共 96 行 | 实现 |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L114、L238、L290 | 属性 + 工厂 + DisplayName |
+  | `tests/SmartDesktop.Core.Tests/Sync/LegacyShortcutCleanerTests.cs` | 新增,共 81 行 | 单测 |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | L33、L84、L164 | 契约面 + 能取到 |
+- **回滚方式**:`git revert <hash>`。单独回滚:删除 `ILegacyShortcutCleaner.cs` / `LegacyCleanupReport.cs` / `LegacyShortcutCleaner.cs` / `LegacyShortcutCleanerTests.cs` 四个新增文件;`CoreServiceProvider.cs` 去掉 L114 属性、L238 工厂、L290 分支;`CoreServiceProviderTests.cs` 还原 `ContractSurface` 与两处断言。
+- **验证**:`dotnet build` 0 警告 0 错误;`dotnet test` 全绿,Core 测试 292 通过(基线 288 + 新增 4),无回退。
+
 ### [E] 合入 main 并推送 origin(main 首次拥有 App UI 与 App.Tests)
 
 - **提交**:与本条记录同一提交
