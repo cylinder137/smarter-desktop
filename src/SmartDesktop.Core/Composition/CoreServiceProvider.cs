@@ -108,6 +108,17 @@ public sealed class CoreServiceProvider
     /// <summary>仓库初始化（A2 轨实现，ADR-18 §5）。</summary>
     public IRepositoryInitializer RepositoryInitialization => Resolve<IRepositoryInitializer>();
 
+    /// <summary>
+    /// 提权子进程入口（B 轨实现，DESIGN.md 2.2 / 7.5）。
+    /// </summary>
+    /// <param name="args">进程启动参数；形状为 <c>--elevated-apply &lt;payloadPath&gt;</c> 时才会真正执行。</param>
+    /// <returns>子进程退出码。</returns>
+    /// <remarks>
+    /// App 层不得直接引用 <c>ElevatedApplyRunner</c>（8.4），因此进程入口判断走这里。
+    /// 本方法注入组合根自己的本地状态指针，保证子进程读到的仓库白名单根与父进程一致（ADR-14 / ADR-15）。
+    /// </remarks>
+    public int RunElevatedApply(string[] args) => ElevatedApplyRunner.Run(args, _localState);
+
     /// <summary>解析一个契约实现；缺实现时抛面向用户的异常。</summary>
     /// <typeparam name="T">契约接口类型。</typeparam>
     /// <returns>契约实现。</returns>
@@ -180,7 +191,7 @@ public sealed class CoreServiceProvider
                 RequireRepositoryRoot(),
                 Resolve<IKnownFolderService>(),
                 Resolve<IElevationService>()),
-            [typeof(IWindowStyleService)] = () => throw NotYetDelivered("悬浮球窗口样式", "B 轨"),
+            [typeof(IWindowStyleService)] = () => new WindowStyleService(),
             [typeof(ILibraryItemEditor)] = () => throw NotYetDelivered("图标仓库治理", "C 轨"),
         };
     }

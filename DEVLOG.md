@@ -62,6 +62,28 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-18
 
+### [E] 同步 main(66b643a):并入 B 轨 Core 交付 + 保留本轨 WPF-UI 与校验修复
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree 内 `git merge main`,未 rebase、未触碰共享工作区与 `main`)
+- **改动原因**:B 轨已按授权把 `feature/B-shell` fast-forward 合入 `main`(现 `main` = `66b643a`,与 `feature/B-shell` 同一 SHA),E 轨无需再跨轨合并 B 分支 —— 按 9.6 第 7 条同步最新 `main` 即可拿到 `IWindowStyleService` 等 Core 交付。
+- **改动内容**:
+  1. 合并 `main`:并入 B 轨 `Core/Shell/WindowStyleService.cs`、`RepositoryPathGuard.cs`、`PublicDesktopPathGuard.cs`、`ElevatedApplyRunner.cs`、`ElevationResultDocument.cs` 与对应测试;`DESIGN.md` / `README.md` / `SmartDesktop.sln` 采用 `main` 侧改动并与本轨改动自动合并。
+  2. `DEVLOG.md` 冲突按「只增不删 + 最新在上」解决:**本条记录在上,两侧原有条目均未删改**。
+  3. **本合并未改任何 App 代码**:WPF-UI 接入、ADR-021、`StringToVisibilityConverter` 与对话框校验修复全部原样保留。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 + 冲突解决 | 追加本条;`main` 侧与本轨条目并存 |
+  | `DESIGN.md` | 合并 `main` | 自动合并,无 E 轨新增改动 |
+  | `README.md` | 合并 `main` | 自动合并 |
+  | `SmartDesktop.sln` | 合并 `main` | 自动合并 |
+  | `src/SmartDesktop.Core/**` | 合并 `main` | B 轨交付(非 E 轨改动) |
+- **回滚方式**:`git revert <本次合并提交>`(会同时撤销本条记录以外的全部合并内容,慎用);或把分支重置回合并前:`git reset --hard d802022`(仅限本分支,不动 `main`)。
+- **验证**:合并后 worktree 内 `dotnet build` 0 错误 0 警告;`dotnet test` 全绿(App 67 + Core 251);`DEVLOG.md` 冲突标记为 0;`docs/adr/` 下 WPF-UI 相关仅 ADR-021 一份。
+
+---
+
 ### [E] 修复对话框校验错误文案永远不显示(运行期验证发现)
 
 - **提交**:与本条记录同一提交
@@ -236,6 +258,149 @@ SmartDesktop 开发日志。**追加式，只增不删。**
   - `IWindowStyleService` / `ILibraryItemEditor` 虽已是 Core 契约,但组合根仍为 `NotYetDelivered`(B 轨 / C 轨未交付),E 轨无法自行补齐。
 
 ---
+### [B] 真机验收收官:R-03 取消路径通过(9.1 与 R-03 全部签收)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:上一条(`bde86ab`)已确认 UAC 弹窗正常路径,但 R-03「用户在 UAC 点「否」」的降级路径仍挂起。本轮由用户手动重跑同一探针,第 2 次 UAC 点「否」补齐。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。探针仍在 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),链路不变:`ElevationService.RunElevatedAsync` → `runas` → `--elevated-apply` → `CoreServiceProvider.RunElevatedApply`。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:33,用户手动运行,UAC 点法 **是 / 否 / 是**):
+  - **探针输出与事前按代码推导的预期逐条一致**,断言结果 **4 PASS / 6 FAIL**。此处的 6 条 FAIL **正是 R-03 的验收证据**,不是缺陷:
+    | 断言 | 结果 | 解读 |
+    | --- | --- | --- |
+    | `UAC 未被取消` | FAIL | ✅ 目标项:`IsCancelled=True` |
+    | `result 文件已回写` | FAIL | ✅ 子进程从未启动,`ResultFile=(null)` |
+    | `逐项结果数量 = 5` | FAIL | ✅ `Operations` 为空,0 项被执行 |
+    | `A 已从公共桌面移除` | FAIL | ✅ **A 仍在** —— 取消后无半执行状态 |
+    | `B 已从公共桌面移除` | FAIL | ✅ **B 仍在** |
+    | `退出码 = 1` | FAIL | ✅ 实为 `1223`(`ERROR_CANCELLED`) |
+    | `LOCKED 仍保留` / `OUTSIDE 仍保留` / `整体 IsSuccess = false` / `每个失败项都带原因` | PASS | 正常(后两条对空集合平凡为真) |
+  - **返回值**:`IsCancelled=True`、`ExitCode=1223`、`IsSuccess=False`、`ErrorMessage="已取消提权，相关项将保留在公共桌面。"`、`ResultFile=(null)`、`成功 0 / 失败 0`。
+  - **日志证据**(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`):`14:33:53.531 [INTENT] RunElevated` → `14:33:55.460 [WARN] 用户拒绝了 UAC 提权。`(1.93 s 空档 = 对话框等待用户点「否」),**其后无任何「提权子进程启动」日志** —— 子进程从未被创建,证明取消路径下没有任何操作被偷偷执行。
+  - 取消分支由 `ElevationService` 捕获 `Win32Exception`(NativeErrorCode `1223` = `ShellConstants.ErrorCancelled`)返回,**不抛异常**,调用方可直接读 `IsCancelled` 降级(7.5 / R-03);返回对象的 `Operations` 为默认空列表,不会空引用。
+  - 清理阶段(第 3 次 UAC 点「是」)正常完成,结束后公共桌面仅剩 `desktop.ini`,无 `SD-UAC-*` 残留。
+- **9.1 B 轨验收现状**:
+  | 项 | 状态 | 依据 |
+  | --- | --- | --- |
+  | 切桌面后图标立即刷新 | ✅ 通过 | `e3e3d3c`,19:26 用户肉眼确认 |
+  | 提权子进程能删公共桌面项 | ✅ 通过 | `dd4704a` 15/15 |
+  | UAC 弹窗交互(正常路径) | ✅ 通过 | `bde86ab`,5.35 s 间隔 + 用户确认 |
+  | R-03 取消路径(点「否」) | ✅ **本轮通过** | 本条:`IsCancelled=True` + `1223` + A/B 未被删 + 无子进程启动日志 |
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 本轮探针断言写的是「正常路径」预期,故取消场景必然 FAIL 6 条;验收判据是 **`IsCancelled=True` + `ExitCode=1223` + `ResultFile=(null)` + A/B 仍在公共桌面** 四条同时成立,而非「全绿」。
+  2. 本机 UAC 现处于提示级别(`ConsentPromptBehaviorAdmin=5`、`PromptOnSecureDesktop=0`),**用户已决定保留现状**,本轮无需回滚。
+
+### [B] 真机验收补完:UAC 弹窗交互确认(9.1 全部签收,R-03 仍挂起)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:上一条(`dd4704a`)验收中「提权子进程删除公共桌面项」15/15 全 PASS,但**「UAC 是否真的弹出」未能确认**——本机策略 `ConsentPromptBehaviorAdmin=0` 使管理员提权不弹窗直接授予令牌,用户只看到「窗口一闪即关」。本轮由用户自行调整本机 UAC 策略后重跑同一探针,补齐该项证据。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。探针仍在 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),链路与上一条完全一致:`ElevationService.RunElevatedAsync` → `runas` → `--elevated-apply` → `CoreServiceProvider.RunElevatedApply` → `PublicDesktopPathGuard`。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:27,用户手动运行,**15/15 断言全 PASS**,与上一条逐项一致):
+  - 5 个操作的预期/实际与上一条完全相同:A 成功、LOCKED 失败(`文件被占用或无法移除`)、B 成功、MISSING 失败(`文件不存在`)、OUTSIDE 失败(`路径不在公共桌面目录内`);A/B 确实从公共桌面移除,LOCKED 与 OUTSIDE 确实保留。
+  - **UAC 弹窗本次真实出现**(用户肉眼确认),决定性证据是**父进程发起 `runas` 到子进程启动的间隔**:
+    | 运行 | `INTENT RunElevated` | `提权子进程启动` | 间隔 | 解读 |
+    | --- | --- | --- | --- | --- |
+    | 14:17(策略 `ConsentPromptBehaviorAdmin=0`) | `14:17:10.151` | `14:17:11.724` | **1.57 s** | 直接给令牌,无人机交互 |
+    | 14:27(本轮,策略 `=5`) | `14:27:05.121` | `14:27:10.474` | **5.35 s** | 空档即 UAC 对话框等待用户点「是」 |
+  - 7.7「先写日志再执行」再次得到实证:每个删除动作均为 `INTENT ElevatedRemovePublicDesktopItem` 紧接 `INFO 已从公共桌面移除` 或 `ERROR 文件被占用`;LOCKED 失败带完整堆栈(`IOException: being used by another process`,指向 `ElevatedApplyRunner.cs:line 284`);收尾 `提权子进程结束:exit=1 成功=2 失败=3`。
+  - 测试项由探针自行创建并清理,结束后公共桌面仅剩 `desktop.ini`,无 `SD-UAC-*` 残留。
+- **本机 UAC 策略变更(用户手动执行,非仓库改动)**:
+  | 键(`HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System`) | 原值 | 现值 |
+  | --- | --- | --- |
+  | `ConsentPromptBehaviorAdmin` | `0` | `5` |
+  | `PromptOnSecureDesktop` | `0` | `0`(未变) |
+  | `EnableLUA` / `FilterAdministratorToken` | `1` / `1` | 未变 |
+  - 生效前提已核实:当前账户为内置 `Administrator`(RID 500),但 `FilterAdministratorToken=1` 表示管理员批准模式开启,故调整提示级别有效;会话为本地 `console`(非 RDP),弹窗可正常显示。
+  - **回滚方式**(管理员 PowerShell):`reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System" /v ConsentPromptBehaviorAdmin /t REG_DWORD /d 0 /f`,`PromptOnSecureDesktop` 本轮未改动无需回滚。回滚后应用 `Get-ItemProperty` 复核为 `0` 即恢复原状。
+  - 注:实际落点是 `5` + `PromptOnSecureDesktop=0`(滑块「默认但不调暗桌面」),与建议的 `5` + `1` 略有差异;弹窗行为无差别,安全桌面仅影响是否调暗屏幕。
+- **9.1 B 轨验收现状**:
+  | 项 | 状态 | 依据 |
+  | --- | --- | --- |
+  | 切桌面后图标立即刷新 | ✅ 通过 | `e3e3d3c`,19:26 用户肉眼确认 |
+  | 提权子进程能删公共桌面项 | ✅ 通过 | `dd4704a` 15/15 + 本条 UAC 弹窗确认 |
+  | UAC 弹窗交互(正常路径) | ✅ **本轮通过** | 用户肉眼确认弹窗;5.35 s 间隔佐证 |
+  | R-03 取消路径(点「否」) | ⚠️ **仍挂起** | 需再跑一次探针并在第 2 次 UAC 点「否」,预期 `IsCancelled=true` |
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 「UAC 未弹窗」已确认是本机策略所致,**不是 `ElevationService` 缺陷**;`runas` + `UseShellExecute` 的调用方式与 7.5 一致。
+  2. 本机 UAC 现处于提示级别,后续任何软件提权都会弹窗,属正常现象;是否调回 `0` 由用户决定。
+  3. 探针的 `--setup` / `--cleanup` 辅助模式用 `runas` 自行提权造测试数据,**不属于产品代码**。
+
+### [B] 真机验收:提权子进程删除公共桌面项(9.1 最后一项)
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`
+- **改动原因**:B 轨 9.1 真机验收挂起两项,「切桌面后图标立即刷新」已由 `e3e3d3c` 记录通过;「提权子进程能删公共桌面项」长期因需 UAC 交互而未执行。本轮由用户在场手动运行验收探针完成。
+- **改动内容**:**本轮无代码改动**,仅补记真机验收结论。验收探针位于 `%TEMP%\sd-b-uac-probe`(仓库外、不提交),跑**真实**提权链路:`ElevationService.RunElevatedAsync` → `runas` → 同一 exe 以 `--elevated-apply` 重启 → `CoreServiceProvider.RunElevatedApply` → `PublicDesktopPathGuard`,不模拟、不绕过任何校验。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条验收记录 |
+- **验证**(2026-12-18 22:17,用户手动运行,**15/15 断言全 PASS**):
+  - **payload 含 5 个操作,逐项结果与预期完全一致**:
+    | # | 操作 | 预期 | 实际 | 验证点 |
+    | --- | --- | --- | --- | --- |
+    | 0 | `SD-UAC-A.txt`(公共桌面) | 成功 | 成功 | 基本删除能力 |
+    | 1 | `SD-UAC-LOCKED.txt`(父进程 `FileShare.None` 锁住) | 失败 | 失败:`文件被占用或无法移除,已保留在公共桌面` | **单项失败不阻断其余项** |
+    | 2 | `SD-UAC-B.txt`(排在失败项之后) | 成功 | 成功 | 失败项未阻断后续项 |
+    | 3 | `SD-UAC-MISSING.txt`(不存在) | 失败 | 失败:`文件不存在(可能已被移动或删除)` | 路径守卫拒绝 |
+    | 4 | `SD-UAC-OUTSIDE.txt`(临时目录,公共桌面外) | 失败 | 失败:`路径不在公共桌面目录内` | 白名单拒绝,文件未被删 |
+  - **提权确实发生**(三条独立证据):① 此前实测非提权写公共桌面 `Permission denied`,本轮 A/B 成功删除;② LOCKED 项报的是 `IOException: being used by another process` 而**非** `UnauthorizedAccessException` —— 提权令牌仍被共享模式拦住,符合预期(提权不能绕过文件占用);③ 失败堆栈指向 `ElevatedApplyRunner.cs:line 284`,确认执行的是 B 轨子进程代码。
+  - **7.7「先写日志再执行」得到实证**(`%LOCALAPPDATA%\SmartDesktop\logs\2026-12-18.log`):`14:17:10.151 [INTENT] RunElevated` → `14:17:11.724 提权子进程启动` → 每个删除动作均为 `INTENT ElevatedRemovePublicDesktopItem` 紧接 `INFO 已从公共桌面移除` 或 `ERROR 文件被占用`;失败项带完整堆栈;收尾 `提权子进程结束:exit=1 成功=2 失败=3`。
+  - result 文件(`payload.json.result`)五项明细完整回写;退出码 `1`(`ExitPartialFailure`)、整体 `IsSuccess=false`、`IsCancelled=false`,每个失败项均带面向用户的中文原因。
+  - 测试项由探针自行创建并清理,结束后公共桌面无 `SD-UAC-*` 残留。
+- **未验证**:**UAC 弹窗交互与 R-03 取消路径**。本机 UAC 策略为 `ConsentPromptBehaviorAdmin=0`(**管理员「不提示直接提升」**)、`PromptOnSecureDesktop=0`,`runas` 不弹窗即直接授予管理员令牌,用户观察到的「窗口一闪即关」是提权后的控制台窗口而非 UAC 对话框。该项需把 `ConsentPromptBehaviorAdmin` 调回 `2` 或 `5` 后重跑才能观察,属本机安全策略配置,本轮未擅自更改。
+- **回滚方式**:`git revert <hash>`。本条只追加 DEVLOG 记录,不影响任何代码与运行时行为。
+- **注意事项**:
+  1. 探针的 `--setup` / `--cleanup` 两个辅助模式用 `runas` 自行提权创建 / 清理公共桌面测试项,**不属于产品代码**,仅为验收造数据。
+  2. 「UAC 未弹窗」是本机策略所致,**不是 `ElevationService` 缺陷**;`runas` + `UseShellExecute` 的调用方式与 7.5 一致。
+
+### [B] 补齐子进程 moveToFile / restoreToPublicDesktop + 交付 IWindowStyleService
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-shell`(基线 `main` @ `0ca5ccf`)
+- **改动原因**:
+  1. **阻塞 D 轨**:`ElevatedApplyRunner` 此前只有一条判定 —— 非 `moveToLibrary` 一律拒绝,而 D 轨 `FileMigrationService.WritePayload` 已按 ADR-15 生成 `moveToFile` + `targetDirectory`,公共桌面普通文件迁移在真实提权链路里 100% 跑不通。
+  2. **ADR-19 已定但无实现**:`restoreToPublicDesktop` 常量已由 A2 落地,全仓库无生产代码调用,C 轨 `ILibraryItemEditor.TrySetCommon` 拿不到提权通道。
+  3. **阻塞 E 轨**:ADR-18 §1 已冻结 `IWindowStyleService` 契约,但 `src/` 下无实现类,组合根仍是 `throw NotYetDelivered("悬浮球窗口样式", "B 轨")`。
+  4. 组合根需把 `_localState` 注入提权子进程入口,保证子进程读到的仓库白名单根与父进程一致(ADR-14 / ADR-15 第 3 条)。
+- **改动内容**:
+  1. **`src/SmartDesktop.Core/Shell/RepositoryPathGuard.cs`**(新增,共 334 行):仓库白名单根校验。`TryValidateFileWithinWhitelist` / `TryValidateDirectoryWithinWhitelist` / `TryValidateFileName` 三个入口;白名单固定为 `<root>\links` 与 `<root>\files`,**根来自本地状态指针而非 payload**。与 `PublicDesktopPathGuard` 同构的 4 条防线:绝对路径、禁通配符、禁备用数据流、路径链禁重解析点。目录版允许等于白名单目录本身(D 轨正是往 `<root>\files` 根下搬),文件版不允许。
+  2. **`src/SmartDesktop.Core/Shell/ElevatedApplyRunner.cs`**:
+     - L242-L262:`ExecuteOperation` 由「单条判定」改为**按 op 三路分派**(`moveToLibrary` / `moveToFile` / `restoreToPublicDesktop`),未知 op 仍一律拒绝。
+     - L271-L310:`ExecuteMoveToLibrary` —— **语义与实现逐字保留**(删除语义、`targetName` 只作日志),未随本次改动。
+     - L313-L360:`ExecuteMoveToFile` 新增。源侧走 `PublicDesktopPathGuard`(5 条防线不变);目标侧走 `RepositoryPathGuard`;`targetDirectory` 缺失 / 白名单根读不到 / 目标在白名单外 / `targetName` 非纯文件名各自独立拒绝。真实目标 = `targetDirectory` + `targetName`。
+     - L370-L443:`ExecuteRestoreToPublicDesktop` 新增,严格按 ADR-19 决策 3~7:不接受 `targetDirectory`(指定即拒绝)、`targetName` 必须纯文件名、**校验方向相反**(源在仓库白名单根内而非公共桌面内)、同名已存在不覆盖且视为成功(幂等)、只复制不写任何 JSON。
+     - L448-L497:`MoveFileSafely` —— 同卷 `File.Move`,跨卷 `Microsoft.VisualBasic.FileIO.FileSystem.MoveFile`(7.6);异常后**回查源与目标的实际状态**再判定:源在 → 清残缺目标 + 判失败;源消失且目标完整 → 判成功;两者皆无 → 最高级别告警。绝不"搬一半丢一半"。
+     - L501-L520:`ResolveNonConflictingPath` —— 同名冲突加 ` (2)` / ` (3)` 后缀,与 D 轨 `TargetPathResolver` 约定一致。
+     - L570-L613:`ExecutionContext` —— 仓库根**惰性读取**,因此 `moveToLibrary` 在指针缺失时仍照常工作。
+     - L105 / L114:新增 `RunCore(payloadPath, localState, publicDesktopOverride)`,供测试注入临时公共桌面根,避免碰真实 `C:\Users\Public\Desktop`;`Run(string[])` / `Run(string)` 增加 `LocalStateStore?` 重载。
+  3. **`src/SmartDesktop.Core/Shell/WindowStyleService.cs`**(新增,共 160 行):`IWindowStyleService` 实现(ADR-18 §1,签名未改)。`IsWindow` 先验句柄 → 读 `GWL_EXSTYLE` → **按位或只追加不覆盖** → 写回 → **回读校验**目标位(因 `SetWindowLongPtr` 返回 0 既可能是失败也可能是原值为 0)→ `SetWindowPos(SWP_FRAMECHANGED | SWP_NOACTIVATE | ...)` 让样式立即生效(此步失败不推翻已成功的样式写入,只记日志)。32 位进程自动改用 `GetWindowLongW` / `SetWindowLongW`。class 顶部注明 MSDN 链接。
+  4. **`src/SmartDesktop.Core/Native/ShellConstants.cs`** L176-L208:新增 `GwlExStyle` / `WsExNoActivate` / `WsExToolWindow` / `SwpNoSize` / `SwpNoMove` / `SwpNoZOrder` / `SwpNoActivate` / `SwpFrameChanged` / `ErrorInvalidWindowHandle`,无魔法数字(8.5)。
+  5. **`src/SmartDesktop.Core/Native/ShellNativeMethods.cs`** L22-L25(MSDN 链接)与 L136-L192:新增 `IsWindow` / `GetWindowLongPtrW` / `SetWindowLongPtrW` / `GetWindowLongW` / `SetWindowLongW` / `SetWindowPos`,一律 `LibraryImport`(8.5)。
+  6. **`src/SmartDesktop.Core/Composition/CoreServiceProvider.cs`** L194:`IWindowStyleService` 由 `throw NotYetDelivered` 换成 `new WindowStyleService()`;L111-L120:新增 `RunElevatedApply(string[] args)`,把 `_localState` 注入提权子进程入口(App 层不得直接引用 `ElevatedApplyRunner`,8.4)。
+  7. **`tests/SmartDesktop.Core.Tests/Shell/ElevatedApplyRunnerTargetTests.cs`**(新增,共 522 行,21 用例):全部用**临时目录冒充公共桌面**,不碰真实公共桌面、不发起提权。覆盖 `moveToFile` 正常移动 / 同名冲突加后缀 / 目标在白名单外 / 目标为仓库根本身 / `targetDirectory` 缺失 / 白名单根读不到 / `targetName` 含目录分隔符 / 源不在公共桌面内;`restoreToPublicDesktop` 正常复制且原文件保留 / 同名幂等不覆盖 / 源在白名单外 / 源在公共桌面内 / 带 `targetDirectory` 被拒 / 5 种非法 `targetName`(`..\`、`..`、含分隔符、通配符、ADS)/ 白名单根读不到;外加未知 op 仍被拒、单项失败不阻断其余项。
+  8. **`tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs`** L89-L96 / L150-L158:因 `IWindowStyleService` 已交付,同步把两条"未交付"断言改为"已交付"(该文件归 A 轨,本次为**必要的连带修正**,已在此注明)。
+- **验证**:
+  - `dotnet build` 0 错误 0 警告;`dotnet test` **251 全绿**(基线 230 + 新增 21)。
+  - **真机探针**(`%TEMP%\sd-b-style`,仓库外、不提交):10/10 PASS。建真实 Win32 窗口验证扩展样式确实写入(`0x100` → `0x8000180`),`WS_EX_NOACTIVATE` 与 `WS_EX_TOOLWINDOW` 均置位;重复调用幂等且样式不丢;带 `WS_EX_APPWINDOW` 的窗口原有样式未被覆盖;空句柄与无效句柄均被拒并给出中文文案。
+  - **未做**:提权子进程删公共桌面项的真机 UAC 验收 —— 公共桌面当前非提权不可写(`touch` 探测 Permission denied),必须用户在场点 UAC,本轮未执行。
+- **回滚方式**:`git revert <hash>`。若需单独回滚某项:删除 `RepositoryPathGuard.cs` / `WindowStyleService.cs` / `ElevatedApplyRunnerTargetTests.cs` 三个新增文件;还原 `ElevatedApplyRunner.cs` L242-L613 为改动前的单条判定版本;`ShellConstants.cs` 删除 L176-L208;`ShellNativeMethods.cs` 删除 L136-L192;`CoreServiceProvider.cs` L194 改回 `throw NotYetDelivered("悬浮球窗口样式", "B 轨")` 并删除 L111-L120。
+- **注意事项**:
+  1. `moveToFile` 的目标目录必须**已存在**,子进程不创建目录 —— 凭空造目录会让"目标落在哪"变得不可预期。
+  2. `restoreToPublicDesktop` 的**校验方向与另两个 op 相反**,后续实现者不要误读成"所有 op 的源都得在公共桌面里"(ADR-19 决策 5)。
+  3. `isCommon = true` 由父进程收到成功结果后更新,属 C 轨职责,子进程只做文件复制、不写任何 JSON(ADR-19 决策 6)。
+  4. 未新增任何 op 取值;未改任何 Contracts 接口签名。
 
 ### [D] 同步 main:切换 A2 正式提权 payload 模型 + 组合根接入桌面与迁移服务
 

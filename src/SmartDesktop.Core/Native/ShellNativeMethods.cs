@@ -19,6 +19,10 @@ namespace SmartDesktop.Core.Native;
 /// <item><description>SHChangeNotify：https://learn.microsoft.com/windows/win32/api/shlobj_core/nf-shlobj_core-shchangenotify</description></item>
 /// <item><description>SendMessageTimeoutW：https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-sendmessagetimeoutw</description></item>
 /// <item><description>FindWindowW / FindWindowExW / EnumWindows / PostMessageW：https://learn.microsoft.com/windows/win32/api/winuser/</description></item>
+/// <item><description>IsWindow：https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-iswindow</description></item>
+/// <item><description>GetWindowLongPtrW：https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-getwindowlongptrw</description></item>
+/// <item><description>SetWindowLongPtrW：https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowlongptrw</description></item>
+/// <item><description>SetWindowPos：https://learn.microsoft.com/windows/win32/api/winuser/nf-winuser-setwindowpos</description></item>
 /// <item><description>CoInitializeEx / CoCreateInstance / CoTaskMemFree：https://learn.microsoft.com/windows/win32/api/combaseapi/ 与 https://learn.microsoft.com/windows/win32/api/ole2/nf-ole2-cotaskmemfree</description></item>
 /// </list>
 /// <para>
@@ -131,4 +135,54 @@ internal static partial class ShellNativeMethods
     [LibraryImport("user32.dll", EntryPoint = "PostMessageW", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     internal static partial bool PostMessageW(nint hWnd, uint msg, nint wParam, nint lParam);
+
+    /// <summary>判断句柄是否为一个有效窗口。</summary>
+    /// <param name="hWnd">待判断的窗口句柄。</param>
+    /// <returns>是有效窗口返回 <see langword="true"/>。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "IsWindow", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool IsWindow(nint hWnd);
+
+    /// <summary>读取窗口的扩展样式（64 位入口）。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="nIndex">GWL_*，本项目恒为 <see cref="ShellConstants.GwlExStyle"/>。</param>
+    /// <returns>当前样式值；失败时为 0。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongPtrW", SetLastError = true)]
+    internal static partial nint GetWindowLongPtrW(nint hWnd, int nIndex);
+
+    /// <summary>设置窗口的扩展样式（64 位入口）。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="nIndex">GWL_*，本项目恒为 <see cref="ShellConstants.GwlExStyle"/>。</param>
+    /// <param name="dwNewLong">新的样式值。</param>
+    /// <returns>先前的样式值；失败时为 0（需配合 <c>GetLastError</c> 判定）。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongPtrW", SetLastError = true)]
+    internal static partial nint SetWindowLongPtrW(nint hWnd, int nIndex, nint dwNewLong);
+
+    /// <summary>读取窗口的扩展样式（32 位入口，<c>GetWindowLongPtrW</c> 在 32 位系统上不存在）。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="nIndex">GWL_*。</param>
+    /// <returns>当前样式值；失败时为 0。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "GetWindowLongW", SetLastError = true)]
+    internal static partial int GetWindowLongW(nint hWnd, int nIndex);
+
+    /// <summary>设置窗口的扩展样式（32 位入口）。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="nIndex">GWL_*。</param>
+    /// <param name="dwNewLong">新的样式值。</param>
+    /// <returns>先前的样式值；失败时为 0（需配合 <c>GetLastError</c> 判定）。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowLongW", SetLastError = true)]
+    internal static partial int SetWindowLongW(nint hWnd, int nIndex, int dwNewLong);
+
+    /// <summary>改变窗口的位置、大小与 Z 序；本项目只用它让新扩展样式立即生效。</summary>
+    /// <param name="hWnd">窗口句柄。</param>
+    /// <param name="hWndInsertAfter">Z 序位置句柄；配合 SWP_NOZORDER 时忽略。</param>
+    /// <param name="x">新 X 坐标；配合 SWP_NOMOVE 时忽略。</param>
+    /// <param name="y">新 Y 坐标；配合 SWP_NOMOVE 时忽略。</param>
+    /// <param name="cx">新宽度；配合 SWP_NOSIZE 时忽略。</param>
+    /// <param name="cy">新高度；配合 SWP_NOSIZE 时忽略。</param>
+    /// <param name="uFlags">SWP_* 标志组合。</param>
+    /// <returns>是否成功。</returns>
+    [LibraryImport("user32.dll", EntryPoint = "SetWindowPos", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    internal static partial bool SetWindowPos(nint hWnd, nint hWndInsertAfter, int x, int y, int cx, int cy, uint uFlags);
 }
