@@ -123,6 +123,18 @@ internal static class ShellConstants
     /// <summary>ERROR_ACCESS_DENIED。</summary>
     public const int ErrorAccessDenied = 5;
 
+    /// <summary>
+    /// E_ACCESSDENIED（HRESULT）：目标位置不可写——文件带只读属性、权限不足，
+    /// 或该路径已被一个目录占用。<c>IPersistFile.Save</c> 在这三种情况下都返回它。
+    /// </summary>
+    public const int HrAccessDenied = unchecked((int)0x80070005);
+
+    /// <summary>ERROR_SHARING_VIOLATION 映射的 HRESULT：目标文件正被其他程序占用。</summary>
+    public const int HrSharingViolation = unchecked((int)0x80070020);
+
+    /// <summary>ERROR_PATH_NOT_FOUND 映射的 HRESULT：目标目录不存在。</summary>
+    public const int HrPathNotFound = unchecked((int)0x80070003);
+
     // ── COM ──────────────────────────────────────────────────────────────
 
     /// <summary>CLSCTX_INPROC_SERVER。</summary>

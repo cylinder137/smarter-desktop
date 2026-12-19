@@ -62,6 +62,48 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [B] 修复自启 Enable() 的 E_ACCESSDENIED:真因是目标位置不可写,与进程是否运行无关
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/B-startup-fix`(基线 `main` @ `d5c180b`)
+- **改动原因**:E 轨真机验收(`d5c180b`)记录「向导第 5 步 `IPersistFile.Save` 失败 `0x80070005`」,并归因为**目标 exe 正在运行(自身进程锁)**;F 轨据此判定缺陷归 B 轨、建议「先 Save 到临时 .lnk 再 `File.Copy`」。B 轨接手后先做隔离复现,**结论是原归因不成立**:`Save` 过程中根本不打开目标文件,「存临时再复制」对真因无效。
+- **隔离复现结论**(三轮探针,全部落临时目录,未碰真实启动文件夹):
+  | 变量 | 实测 HRESULT | 结论 |
+  | --- | --- | --- |
+  | 目标 = 自身 exe(进程运行中,映像被映射) | `S_OK` | ❌ 不是原因 |
+  | 目标 = 自身 exe + 本进程持有 `FileShare.None` | `S_OK` | ❌ Save 不打开目标文件 |
+  | 目标 = 正在运行的 `notepad.exe` | `S_OK` | ❌ 不是原因 |
+  | 目标位置被 `FileShare.Read` 占住(禁写) | `0x80070020` 共享冲突 | ❌ 错误码与现场不符 |
+  | `Load()` 的 COM 句柄未释放后再覆盖 | `S_OK` | ❌ 不是原因 |
+  | **目标位置已存在 + ReadOnly 属性** | **`0x80070005`** | ✅ **真因之一** |
+  | **目标位置是已存在的目录** | **`0x80070005`** | ✅ **真因之二** |
+  | 目标位置 Hidden\|System | `S_OK` | — |
+  | 父目录不存在 | `0x80070003` | — |
+  - 「只读 + 目标 exe 运行中」叠加仍是 `0x80070005`,与只读单独一致 → **运行中这个变量不改变结果**。
+  - 因此 `File.Copy` 覆盖只读文件同样抛 `UnauthorizedAccessException`,**F 轨建议的变通解决不了真因**。
+- **改动内容**:
+  1. `Enable()` 在 Save 之前新增 `PrepareDestination(path)`:**路径被目录占用 → 不做任何改动、直接抛可诊断异常**;**已存在且只读 → 先 `AppLog.Intent`(7.7)再清除只读属性**,并把原属性返回给调用方。
+  2. Save 的 HRESULT 不再走通用 `CheckHr`(只有裸 HRESULT),改为按码分类的 `DescribeSaveFailure`:`0x80070005` 目标位置不可写 / `0x80070020` 被其他程序占用 / `0x80070003` 目标目录不存在 / 其他。
+  3. Save 失败或 COM 抛异常时 `RestoreAttributes` **原样恢复**被本方法改过的文件属性,不留副作用。
+  4. 新增内部构造 `StartupService(string? executablePath, string? startupFolderOverride)`,供单测注入临时「启动」目录(与 `ElevatedApplyRunner` 的 `publicDesktopOverride` 同构);公开构造与 `IStartupService` 契约**未改**。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Shell/StartupService.cs` | L29 / L50-L57 | 新增 `_startupFolderOverride` 字段与内部构造,`ShortcutPath` 支持覆盖 |
+  | 同上 | L112 / L128-L140 | `Enable()` 接入 `PrepareDestination`、捕获 Save HRESULT、失败恢复属性并抛分类诊断 |
+  | 同上 | L276-L300 | 新增 `PrepareDestination`(目录占用即拒、只读则清属性并记 Intent) |
+  | 同上 | L307-L323 | 新增 `RestoreAttributes`(失败时恢复原属性) |
+  | 同上 | L329-L343 | 新增 `DescribeSaveFailure`(HRESULT → 面向用户的原因) |
+  | `src/SmartDesktop.Core/Native/ShellConstants.cs` | L126-L136 | 新增 `HrAccessDenied` / `HrSharingViolation` / `HrPathNotFound`(8.5 禁止魔法数字) |
+  | `tests/SmartDesktop.Core.Tests/Shell/StartupServiceTests.cs` | 新增,共 141 行 | 7 用例(见下) |
+- **验证**:`dotnet build` **0 错 0 警告**;`dotnet test` **Core 299 / App 78 全绿**(基线 Core 292 + 新增 7)。新增用例全部用真实 COM + 临时目录,**不触碰真实启动文件夹**:启用后存在且 `IsEnabled` 为真 / **只读目标位置自动清除并保存成功** / **目标位置被目录占用时抛可诊断异常且目录内容未被改动** / 覆盖指向别处的已有 .lnk / 可执行文件不存在时不创建 .lnk / 关闭后删除且重复关闭不抛 / 目标指向别处时 `IsEnabled` 为假。
+- **回滚方式**:`git revert <hash>`。改动仅限 `Core/Shell/StartupService.cs`、`Core/Native/ShellConstants.cs` 与新增测试,不影响其他轨道文件;`IStartupService` 契约未动。
+- **注意事项**:
+  1. **E 轨现场那次失败的直接成因仍需他们确认**:本轮只证明了「运行中」不是原因、且真因是目标位置不可写(只读 / 被目录占用)。E 轨当时的启动文件夹现已复原(无 `SmartDesktop.lnk`),若再复现,请先看该路径是否带只读属性或被目录占用。
+  2. 修复后「只读」这一成因会被自动清除并成功;「被目录占用」会给出明确中文原因而非裸 HRESULT,便于向导展示。
+  3. 未新增 op、未改契约、未改 DESIGN 语义,故**不需要 ADR**。
+  4. 本轮**未触碰真实「启动」文件夹**(E 轨刚复原现场),也未做任何真机自启写入验收。
+
 ### [E] 真机验收:单文件形态三入口 + 向导全流程(发现 1 个阻塞缺陷)
 
 - **提交**:与本条记录同一提交

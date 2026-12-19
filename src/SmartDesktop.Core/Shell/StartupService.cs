@@ -26,6 +26,7 @@ namespace SmartDesktop.Core.Shell;
 public sealed class StartupService : IStartupService
 {
     private readonly string? _executablePath;
+    private readonly string? _startupFolderOverride;
 
     /// <summary>自启快捷方式文件名（5.1）。</summary>
     public const string ShortcutFileName = ShellConstants.StartupShortcutFileName;
@@ -39,12 +40,21 @@ public sealed class StartupService : IStartupService
     /// 显式传入便于 F 轨（卸载还原）与自测使用。
     /// </param>
     public StartupService(string? executablePath = null)
+        : this(executablePath, null)
+    {
+    }
+
+    /// <summary>内部构造：允许注入「启动」目录，供单测在临时目录内验证，不触碰真实启动文件夹。</summary>
+    /// <param name="executablePath">可执行文件路径；为 <see langword="null"/> 时取 <see cref="Environment.ProcessPath"/>。</param>
+    /// <param name="startupFolderOverride">「启动」目录覆盖值；为 <see langword="null"/> 时取 <c>FOLDERID_Startup</c>。</param>
+    internal StartupService(string? executablePath, string? startupFolderOverride)
     {
         _executablePath = executablePath;
+        _startupFolderOverride = startupFolderOverride;
     }
 
     /// <summary>自启快捷方式的完整路径。</summary>
-    public string ShortcutPath => Path.Combine(GetStartupFolder(), ShortcutFileName);
+    public string ShortcutPath => Path.Combine(_startupFolderOverride ?? GetStartupFolder(), ShortcutFileName);
 
     /// <inheritdoc/>
     public bool IsEnabled()
@@ -97,18 +107,37 @@ public sealed class StartupService : IStartupService
         string directory = Path.GetDirectoryName(path) ?? throw new InvalidOperationException("自启目录路径异常。");
         Directory.CreateDirectory(directory);
 
-        using (new ShellLinkInterop.ComApartment())
+        // 目标位置可能不可写（只读属性）或被一个目录占用；这两种情况 IPersistFile.Save
+        // 都会返回 E_ACCESSDENIED，事先处理并给出可诊断的原因，而不是把裸 HRESULT 抛给调用方。
+        FileAttributes? originalAttributes = PrepareDestination(path);
+
+        int saveHr;
+        try
         {
-            ShellLinkInterop.IShellLinkW link = ShellLinkInterop.CreateShellLink();
+            using (new ShellLinkInterop.ComApartment())
+            {
+                ShellLinkInterop.IShellLinkW link = ShellLinkInterop.CreateShellLink();
 
-            CheckHr(link.SetPath(executable), "SetPath");
-            CheckHr(link.SetArguments(TrayArgument), "SetArguments");
-            CheckHr(link.SetWorkingDirectory(Path.GetDirectoryName(executable) ?? executable), "SetWorkingDirectory");
-            CheckHr(link.SetDescription("SmartDesktop 开机自启（仅悬浮球）"), "SetDescription");
-            CheckHr(link.SetShowCmd(ShellConstants.SwShowNormal), "SetShowCmd");
+                CheckHr(link.SetPath(executable), "SetPath");
+                CheckHr(link.SetArguments(TrayArgument), "SetArguments");
+                CheckHr(link.SetWorkingDirectory(Path.GetDirectoryName(executable) ?? executable), "SetWorkingDirectory");
+                CheckHr(link.SetDescription("SmartDesktop 开机自启（仅悬浮球）"), "SetDescription");
+                CheckHr(link.SetShowCmd(ShellConstants.SwShowNormal), "SetShowCmd");
 
-            var persist = (ShellLinkInterop.IPersistFile)link;
-            CheckHr(persist.Save(path, true), "IPersistFile.Save");
+                var persist = (ShellLinkInterop.IPersistFile)link;
+                saveHr = persist.Save(path, true);
+            }
+        }
+        catch
+        {
+            RestoreAttributes(path, originalAttributes);
+            throw;
+        }
+
+        if (ShellHResult.Failed(saveHr))
+        {
+            RestoreAttributes(path, originalAttributes);
+            throw new InvalidOperationException(DescribeSaveFailure(saveHr, path));
         }
 
         if (!File.Exists(path))
@@ -222,6 +251,92 @@ public sealed class StartupService : IStartupService
             AppLog.Error(AppLogCategories.Shell, $"解析 .lnk 目标失败：{shortcutPath}", ex);
             return false;
         }
+    }
+
+    /// <summary>
+    /// 保存前检查并整理目标位置，使其可写。
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// 实测（2026-12-19，隔离实验）<c>IPersistFile.Save</c> 返回 <c>E_ACCESSDENIED</c>(0x80070005)
+    /// 只有两种目标位置成因：**已存在的 .lnk 带只读属性**，或**该路径已被一个目录占用**；
+    /// 目标 exe 是否正在运行、是否被 <c>FileShare.None</c> 占住都**不影响** Save
+    /// （Save 过程中并不打开目标文件），被其他进程占用时返回的是
+    /// <c>ERROR_SHARING_VIOLATION</c>(0x80070020) 而不是拒绝访问。
+    /// </para>
+    /// <para>
+    /// 因此这里只做两件事：路径被目录占用时**不做任何改动**、直接抛出可诊断的异常；
+    /// 已存在且只读时清除只读属性（7.7：改属性属于破坏性操作，先写日志再执行），
+    /// 并把原属性返回给调用方，保存失败时原样恢复。
+    /// </para>
+    /// </remarks>
+    /// <param name="path">自启快捷方式路径。</param>
+    /// <returns>被本方法改动过的原始文件属性；未改动时为 <see langword="null"/>。</returns>
+    /// <exception cref="InvalidOperationException">该路径已被一个目录占用。</exception>
+    private static FileAttributes? PrepareDestination(string path)
+    {
+        if (Directory.Exists(path))
+        {
+            throw new InvalidOperationException(
+                $"自启快捷方式路径已被一个目录占用，无法创建快捷方式（未做任何改动）：{path}");
+        }
+
+        if (!File.Exists(path))
+        {
+            return null;
+        }
+
+        FileAttributes attributes = File.GetAttributes(path);
+        if ((attributes & FileAttributes.ReadOnly) == 0)
+        {
+            return null;
+        }
+
+        // 7.7：改文件属性属于破坏性操作，先写日志再执行。
+        AppLog.Intent(AppLogCategories.Shell, "ClearReadOnlyAttribute", $"shortcut={path} attributes={attributes}");
+
+        File.SetAttributes(path, attributes & ~FileAttributes.ReadOnly);
+        AppLog.Info(AppLogCategories.Shell, $"已清除自启快捷方式的只读属性：{path}");
+
+        return attributes;
+    }
+
+    /// <summary>保存失败时把 <see cref="PrepareDestination"/> 改过的属性原样恢复。</summary>
+    /// <param name="path">自启快捷方式路径。</param>
+    /// <param name="originalAttributes">被改动前的属性；未改动时为 <see langword="null"/>。</param>
+    private static void RestoreAttributes(string path, FileAttributes? originalAttributes)
+    {
+        if (originalAttributes is null || !File.Exists(path))
+        {
+            return;
+        }
+
+        try
+        {
+            File.SetAttributes(path, originalAttributes.Value);
+            AppLog.Warn(AppLogCategories.Shell, $"写入自启快捷方式失败，已恢复原文件属性：{path}");
+        }
+        catch (Exception ex)
+        {
+            AppLog.Error(AppLogCategories.Shell, $"恢复自启快捷方式属性失败：{path}", ex);
+        }
+    }
+
+    /// <summary>把 Save 失败的 HRESULT 翻译成面向用户的原因。</summary>
+    /// <param name="hr">Save 返回的 HRESULT。</param>
+    /// <param name="path">自启快捷方式路径。</param>
+    /// <returns>可诊断的中文错误消息。</returns>
+    private static string DescribeSaveFailure(int hr, string path)
+    {
+        string reason = hr switch
+        {
+            ShellConstants.HrAccessDenied => "目标位置不可写（权限不足，或该路径被占用且无法覆盖）",
+            ShellConstants.HrSharingViolation => "目标 .lnk 正被其他程序占用",
+            ShellConstants.HrPathNotFound => "目标目录不存在",
+            _ => "未知原因"
+        };
+
+        return $"写入自启快捷方式失败（{reason}）：{path}；{ShellHResult.Describe(hr)}";
     }
 
     private static void CheckHr(int hr, string operation)
