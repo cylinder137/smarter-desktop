@@ -62,6 +62,52 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [F] 最终打包基线(含 B 轨自启修复)+ 实机测试 / Debug 指南
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/F-packaging`（rebase 到 `feature/B-startup-fix` @ `6629aa2`；**未合 main、未推 origin**）
+- **改动原因**：用户要求「完成代码打包后写一份测试 debug 使用文档，发到另一台电脑上做实机测试」。B 轨 `6629aa2` 已完成自启修复但尚未合 main，实机测试包必须包含该修复，否则新机器会复现旧缺陷、结论失真。
+- **改动内容**：
+  1. **打包基线纳入 B 轨修复**：`git rebase feature/B-startup-fix`，F 轨两提交变基为 `a10f769` / `51d652c`，线性历史 `d5c180b → 6629aa2 → a10f769 → 51d652c`；`DEVLOG.md` 单处冲突（`## 2026-12-19` 顶部 B/F 两侧条目）手工解决，**B / F / E 三侧条目零丢失**。
+  2. 旧 `[F] 同步 C 轨新基线` 条「交接与建议 1」中已被 B 轨隔离复现否掉的修法（先 Save 临时 .lnk 再 `File.Copy`）加删除线状态标注，指向 `[B]` 条真因（目标位置只读 / 被目录占用）；归属判定与「不阻塞 8.7 安装器路径」结论不变。
+  3. **重新完整打包**：build / test / publish / ISCC 全跑，产出最终安装包。
+  4. **新增 `installer/REAL-MACHINE-TEST-GUIDE.md`（305 行）**：自包含的实机测试 / Debug 指南，供拷到另一台电脑独立使用（不依赖仓库源码或 DESIGN.md）。
+- **文档结构**（`installer/REAL-MACHINE-TEST-GUIDE.md`）：
+  | 行号 | 内容 |
+  | --- | --- |
+  | L6-L24 | §0 交付物与版本（安装包 SHA256、基线、测试数、适用系统、哈希校验命令） |
+  | L26-L33 | §1 安全边界：只在干净虚拟机 / 专用测试机、卸载**必须交互**（自定义窗口静默会卡住） |
+  | L35-L64 | §2 测试前备份：桌面清单 / `User Shell Folders` 注册表导出 / 启动文件夹清单（PowerShell） |
+  | L66-L112 | §3 安装阶段验收（8.7）：9 项检查点 + 静默安装命令 |
+  | L114-L138 | §4 首次启动向导 5 步 + 本轮重点待测项（B 轨自启修复） |
+  | L140-L174 | §5 卸载阶段验收（8.7 + AC-06）：卸载窗口行为、5 项验收表、AC-06 判据 |
+  | L176-L198 | §6.1 日志与数据位置；`state.json` 字段表 |
+  | L199-L223 | §6.2 三个进程命令 + 退出码表（0/1/2/3/4/5 与 `--print-data-paths` 0/2/3） |
+  | L224-L237 | §6.3 故障定位速查（含 B 轨新错误分类：只读自动清除 / 目录占用中文原因 / `0x80070020` / `0x80070003` / `SHGetKnownFolderPath` 回退噪音） |
+  | L238-L259 | §6.4 手动还原 / 回滚（注册表还原、删固定名自启、结束进程、重启 explorer） |
+  | L260-L271 | §6.5 回传信息清单（7 项，便于 F 轨定位） |
+  | L272-L283 | §7 建议测试顺序（含卸载后重装幂等性） |
+  | L284-L305 | 附录 A 命令速查、附录 B 安装器行为与 DESIGN 8.7 逐条对照 |
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `installer/REAL-MACHINE-TEST-GUIDE.md` | 新增，共 305 行 | 实机测试 / Debug 指南 |
+  | `DEVLOG.md` | 本条 | 追加本条记录 |
+  | `DEVLOG.md` | `[F] 同步 C 轨新基线` 条交接建议 1 | 加删除线状态标注（原文保留） |
+- **回滚方式**：删除 `installer/REAL-MACHINE-TEST-GUIDE.md`；`git revert <本提交>` 撤销本条与状态标注；若要把 F 轨退回不含 B 轨修复的基线，`git reset --hard 34cc58e`（分支未推送，安全）。
+- **验证（最终打包基线）**：
+  - `dotnet build SmartDesktop.sln` 0 错误 0 警告；`dotnet test` 退出码 0，**App 78 / Core 299**（B 轨 +7 例）全通过。
+  - 8.7 发布参数重跑：`artifacts\publish\win-x64\SmartDesktop.App.exe` 67,532,646 字节。
+  - ISCC 重编译 Successful compile，产出 `artifacts\installer\SmartDesktop-Setup-0.1.0-win-x64.exe` **62,405,278 字节**，SHA256 `736e951b70aa6c349e1b3810a763b0dcd1e57a36bdf5d68eb28750f6912c06a5`（已写入文档供对方校验传输完整性）。
+  - 文档内命令逐条核对：`--out` 绝对路径约束、`--tray` 自启参数、退出码语义、日志目录 `yyyy-MM-dd.log`、`state.json` 字段、卸载顺序均与现行代码一致；`.lnk` 目标读取改用 COM `WScript.Shell`（`FileInfo` 无 `Target` 属性）。
+- **注意事项**：
+  1. **本机仍未做真机安装 / 卸载**（E 轨刚复原现场），AC-06 最终签收仍待另一台电脑的实机结果；文档 §2 / §6.4 已给出备份与手动还原手段。
+  2. B 轨 `6629aa2` 仍在 `feature/B-startup-fix`、未合 main；本 F 轨分支已把它作为打包基线，B 轨合 main 后 F 轨可直接 rebase，无需重复改动。
+  3. E 轨现场那次 `0x80070005` 的直接成因仍待确认；文档 §4 / §6.3 已把它列为本轮重点待测项，并给出「只读 / 被目录占用」两种成因的排查口径。
+  4. 仍未覆盖：100% / 150% DPI、Mica 观感、`ILibraryItemEditor` / `ILegacyShortcutCleaner` 真机读写与清理。
+
+---
+
 ### [B] 修复自启 Enable() 的 E_ACCESSDENIED:真因是目标位置不可写,与进程是否运行无关
 
 - **提交**:与本条记录同一提交
