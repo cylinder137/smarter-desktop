@@ -104,6 +104,45 @@ SmartDesktop 开发日志。**追加式，只增不删。**
   3. 未新增 op、未改契约、未改 DESIGN 语义,故**不需要 ADR**。
   4. 本轮**未触碰真实「启动」文件夹**(E 轨刚复原现场),也未做任何真机自启写入验收。
 
+---
+
+### [F] 同步 C 轨新基线 + 复核 E 轨真机验收结论(自启缺陷归属判定)
+
+- **提交**：与本条记录同一提交
+- **分支**：`feature/F-packaging`（从 `main` @ `5115cd4` rebase 到 `main` @ `d5c180b`，F 轨仍为单提交 `0d57988`）
+- **改动原因**：C 轨已按 F 轨上条汇报合入 `main`（`f1b24f9` / `a851b5b`），F 轨交付需同步到新基线；E 轨真机验收把「阻塞缺陷：F 轨必须先修」抛给 F 轨，按 9.1 文件所有权需先判定归属与影响，再决定是否动手。
+- **改动内容**：
+  1. `git rebase main`：F 轨唯一提交变基到 `d5c180b`；`DEVLOG.md` 单处冲突（两侧都在 `## 2026-12-18` 下插条目）手工解决，**C / E / F 三侧条目零丢失**。
+  2. F 轨旧条目两条已过时的「注意事项」加删除线状态标注（保留原文，符合只增不删）：`ILibraryItemEditor` 已合入 main；6.4 Core 侧 `ILegacyShortcutCleaner` 已交付但 App 侧仍无入口。
+  3. 本条记录。**本轮无 F 轨代码改动**（判定见下）。
+- **结论（自启缺陷不属 F 轨，且不构成 F 轨阻塞）**：
+  | 项 | 判定 |
+  | --- | --- |
+  | 缺陷位置 | `src/SmartDesktop.Core/Shell/StartupService.cs` L82-L120 `Enable()` 的 `IPersistFile.Save`，属 **B 轨** `Core/Shell/**`，F 轨无权修改（9.1） |
+  | 触发条件 | 单文件 exe 被**自身运行中的 SmartDesktop 进程**独占映射时，Save 解析目标元数据被拒（E 轨 7 组对照实验已定位） |
+  | F 轨安装器路径 | `[Icons]` L87 `Name: "{userstartup}\SmartDesktop"; ...; Tasks: autostart` 在**安装阶段由 Inno Setup 进程**创建，此时目标 exe 未被 SmartDesktop 占用，且**完全不经过 `StartupService`** → 不受该锁影响 |
+  | E 轨验收场景 | 直接跑单文件 exe、**未运行安装包**，Startup 目录原本无 `SmartDesktop.lnk`，向导第 5 步才去 `Enable()` 并失败；安装器路径下该 .lnk 已由 `[Icons]` 预先建好 |
+  | F 轨卸载侧 | `startupShortcut` 固定文件名、`[UninstallDelete]` L94 兜底、`RestoreApplicationState` 对 exit=0/2/3 放行；与 E 轨实测「自启精准删除、`Ollama.lnk` / `test.exe - 快捷方式.lnk` 未误删、仓库按 8.7 保留」一致 |
+  | 结论 | `installer/SmartDesktop.iss` 与 `build/**` **无需代码改动**；「F 轨必须先修」是归属误判，且「F 轨的安装器若在程序运行中调用自启相关逻辑会同样失败」不成立（iss 不调用自启逻辑，只调三命令 + 删固定文件名） |
+- **涉及文件**：
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DEVLOG.md` | 本条 | 追加本条记录 |
+  | `DEVLOG.md` | `[F]` 旧条目「注意事项」3 / 4 | 加删除线状态标注（原文保留） |
+- **回滚方式**：`git revert <本提交>` 撤销本条记录与状态标注；若要把 F 轨整体退回旧基线，`git reset --hard e3d078c`（分支未推送，安全）。
+- **验证（新基线 = 含 C 轨交付的 `main`）**：
+  - `dotnet build SmartDesktop.sln` 0 错误 0 警告；`dotnet test` 退出码 0，**App 78 / Core 292**（C 轨新增 22 例）全通过。
+  - 8.7 发布参数重跑：`artifacts\publish\win-x64\SmartDesktop.App.exe` 67,532,044 字节。
+  - ISCC 重编译：Successful compile，产出 `artifacts\installer\SmartDesktop-Setup-0.1.0-win-x64.exe` 62,405,098 字节。
+  - **中文路径实测**：此时本机 `state.json` 有真实指针（`rootPath=E:\SmartDesktop`、`originalDesktopPath=E:\personalProjects\便捷桌面实验目录\Agent`），`--print-data-paths --out` 返回 exit=0、UTF-8 BOM、中文路径无乱码 → 证实 iss 的 `Utf8Decode` + `ReadPathValue` 修复在真实中文路径下有效（上轮只能验 ASCII 路径）。
+  - 现场只读核查：自启仅原有 3 项、桌面 11 文件完好、无残留进程、备份目录齐全；**本轮未做任何真机安装 / 卸载或桌面 / 自启改动**。
+- **交接与建议**：
+  1. ~~自启缺陷建议移交 B 轨修：`Enable()` 捕获 `E_ACCESSDENIED` 后先 `Save` 到临时 .lnk 再 `File.Copy`~~ **状态更新**：B 轨 `6629aa2` 用隔离复现**推翻了「自身进程锁」根因与本修法**（Save 根本不打开目标文件；真因是目标位置带只读属性或被目录占用），已改为 `PrepareDestination` + 按码分类中文原因 + 失败时恢复属性，详见本分组 `[B]` 条。归属判定（属 B 轨、不阻塞 8.7 安装器路径）仍成立。
+  2. E 轨其余观察（`SHGetKnownFolderPath` 回退日志噪音、`ILegacyShortcutCleaner` 无 UI 入口、向导第 1 步状态文案）均不属 F 轨。
+  3. **仍未验**：卸载后重装、**干净虚拟机安装 / 卸载**（AC-06 最终签收）、100% / 150% DPI、Mica 观感。真机安装会动桌面与自启项，本轮在 E 轨刚复原的现场上不做，待授权。
+
+---
+
 ### [E] 真机验收:单文件形态三入口 + 向导全流程(发现 1 个阻塞缺陷)
 
 - **提交**:与本条记录同一提交
