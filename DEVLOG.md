@@ -62,6 +62,43 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [E] 真机验收:单文件形态三入口 + 向导全流程(发现 1 个阻塞缺陷)
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`
+- **改动原因**:F 轨打包前需要真机验收结论。本轮用 DESIGN 8.7 的单文件发布产物(65 MB self-contained win-x64)在真实机器上跑完整链路,此前该部分只有单测覆盖。
+- **改动内容**:本提交**不含代码改动**,仅记录验收结论与缺陷定位。
+- **验收环境**:`dotnet publish` 单文件产物 `artifacts/verify-publish/win-x64/SmartDesktop.App.exe`(65 MB),本机 Windows,非管理员用户 `X6X820230731KUL\Administrator`。
+- **通过项**:
+  1. `--print-data-paths --out <file>`:**exit=0**。输出 7 行 key=value,UTF-8 with BOM + CRLF,Inno Setup `LoadStringFromFile` 可直接读。
+  2. `--exit`:**无进程时 exit=0(幂等)**;**有进程运行时 exit=0 且进程真实退出**(验证 PID 2440 被结束)。
+  3. `--uninstall-restore`:指针缺失时 **exit=2**(`ExitNoOriginalDesktop`,未动桌面);`state.json` 存在时 **exit=0**,桌面精确还原到 `originalDesktopPath`、自启 `SmartDesktop.lnk` 删除、**同目录 `Ollama.lnk` / `test.exe - 快捷方式.lnk` 未被误删**、仓库数据按 8.7 保留。
+  4. **向导全流程 5 步全部可达**:第 1 步(推荐盘 E:// 可用 397.2 GB)→ 第 2 步(扫描到公共桌面 `desktop.ini`)→ 第 3 步(识别当前桌面 + 公共桌面)→ 第 4 步(公共桌面无图标可跳过)→ 第 5 步(建默认桌面 + 切换)。**向导死锁修复(`2c1193d`)真机确认生效**,未初始化时正确进入向导而非挂住。
+  5. **仓库与指针**:`E://SmartDesktop` 建成(`.smartsd` / `files` / `links` / `默认桌面`);`state.json` 正确写入 `rootPath` / `originalDesktopPath` / `systemDefaultDesktopPath` / `currentDesktopId`。
+- **阻塞缺陷(F 轨必须先修)**:
+  - **现象**:向导第 5 步报「快捷方式操作 IPersistFile.Save 失败:HRESULT 0x80070005(拒绝访问)」,开机自启 `.lnk` 未建成。仓库、桌面切换、`state.json` 均已成功,**只有自启这一步失败**。
+  - **根因(已用对照实验定位)**:**单文件发布的 exe 被自身运行中的进程独占锁定**。`IncludeNativeLibrariesForSelfExtract=true` 下 exe 保持映射,`IPersistFile.Save` 解析快捷方式目标需访问目标文件元数据被拒。
+  - **对照实验**(全部在同一台机器、同一个 Startup 目录):
+    | 实验 | 结果 |
+    | --- | --- |
+    | 独立进程 + 相同 COM 序列 + 真实 exe | **成功**(2010 字节) |
+    | STA 线程 | **成功** |
+    | MTA 线程 | **成功**(排除套间假设) |
+    | 进程写自身 exe(STA) | **成功**(排除"写自己"假设) |
+    | 直接调用 `StartupService.Enable()`,目标=ProductProbe.exe | **成功**(1337 字节) |
+    | 直接调用 `StartupService.Enable()`,目标=单文件 exe,**进程未运行** | **成功**(2223 字节) |
+    | 向导第 5 步内 `Enable()`,目标=单文件 exe,**进程运行中** | **失败 E_ACCESSDENIED** |
+  - **影响**:安装器勾选「开机自启」后,首次向导完成时自启会静默失败(向导已报错误但桌面已切换,属**半完成状态**)。F 轨的安装器若在**程序运行中**调用自启相关逻辑会同样失败。
+  - **建议修法**(未实施,待授权):`StartupService.Enable()` 捕获 `E_ACCESSDENIED` 后,改用 `IShellLinkW` + 先 `Save` 到临时路径再 `File.Copy` 的方式绕开目标文件锁;或改为延迟到进程退出前 / 下次启动时补建自启。
+- **其他观察(非阻塞)**:
+  1. 每次运行都报 `SHGetKnownFolderPath(FOLDERID_Startup) 失败 0x80070002`,回退 `Environment.SpecialFolder.Startup`。**两条路径实际完全一致**,功能无损,但日志噪音持续存在,建议后续统一。
+  2. `ILegacyShortcutCleaner` **只注册在组合根,App 侧无任何调用点** —— 是无入口的孤儿能力,不会误删用户桌面快捷方式(已确认其删除范围为"目标目录下所有顶层 .lnk/.url",若接入 UI 需格外小心)。
+  3. 向导第 1 步在推荐盘已算出后,底部仍显示「正在看看哪些盘空间大…」(状态文案未随完成更新)。
+- **现场复原**:验收全程已备份并完整复原 —— 桌面注册表值回到 `E://personalProjects//便捷桌面实验目录//Agent`、原始桌面 11 个文件完好、自启文件夹仅剩用户原有的 `desktop.ini` / `Ollama.lnk` / `test.exe - 快捷方式.lnk`、无残留 SmartDesktop 进程、所有探针 `.lnk` 已清理。备份位于 `E://personalProjects//_sd-verify-backup//20261219-123544//`。
+- **未验证**:100% / 150% DPI、Mica 真机观感、`ILibraryItemEditor` / `ILegacyShortcutCleaner` 真机读写与清理、卸载后重装、干净虚拟机安装。
+
+---
+
 ### [E] 合入 C 轨:ILibraryItemEditor 交付,main 最后一个契约缺口补齐
 
 - **提交**:与本条记录同一提交
