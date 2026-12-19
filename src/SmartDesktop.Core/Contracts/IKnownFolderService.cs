@@ -1,3 +1,5 @@
+using SmartDesktop.Core.Models;
+
 namespace SmartDesktop.Core.Contracts;
 
 /// <summary>
@@ -24,4 +26,21 @@ public interface IKnownFolderService
     /// <param name="error">失败时给出面向用户的中文错误文案，成功时为 <see langword="null"/>。</param>
     /// <returns>是否切换成功。</returns>
     bool TrySetDesktopPath(string path, out string? error);
+
+    /// <summary>枚举本机所有用户的桌面目录（ADR-022）。</summary>
+    /// <returns>
+    /// 用户桌面列表；无权限或缺失 Desktop 的用户如实返回 DesktopPath = null。
+    /// 永不抛异常：单个用户枚举失败只跳过。
+    /// </returns>
+    /// <remarks>
+    /// 必须跳过重解析点（Default / Default User / All Users）；Public 不混入本列表
+    /// （公共桌面仍走 GetPublicDesktopPath）。
+    /// <para>
+    /// <strong>本轮为默认实现占位</strong>：B 轨按 ADR-022 在 KnownFolderService 上覆盖为真实实现；
+    /// 在此之前调用本成员会抛 <see cref="NotSupportedException"/> ——
+    /// 刻意做成响亮失败，避免"枚举到空列表"被误读成"本机没有别的用户"。
+    /// </para>
+    /// </remarks>
+    IReadOnlyList<UserDesktopPath> GetAllUserDesktopPaths()
+        => throw new NotSupportedException("GetAllUserDesktopPaths 尚未实现（ADR-022，待 B 轨交付）。");
 }

@@ -72,6 +72,55 @@ public sealed class ContractSignatureTests
         AssertMethod(typeof(IDesktopService), "SwitchTo", typeof(bool), typeof(string), typeof(string));
     }
 
+    [Fact]
+    public void IKnownFolderService_新增枚举成员且原有成员未变()
+    {
+        AssertMembers(
+            typeof(IKnownFolderService),
+            "GetAllUserDesktopPaths",
+            "GetDesktopPath",
+            "GetPublicDesktopPath",
+            "TrySetDesktopPath");
+
+        // ADR-022 原有三个成员签名不变。
+        AssertMethod(typeof(IKnownFolderService), "GetDesktopPath", typeof(string));
+        AssertMethod(typeof(IKnownFolderService), "GetPublicDesktopPath", typeof(string));
+        AssertMethod(typeof(IKnownFolderService), "TrySetDesktopPath", typeof(bool), typeof(string), typeof(string));
+
+        AssertMethod(typeof(IKnownFolderService), "GetAllUserDesktopPaths", typeof(IReadOnlyList<Core.Models.UserDesktopPath>));
+        AssertParameterNames(typeof(IKnownFolderService), "GetAllUserDesktopPaths");
+    }
+
+    [Fact]
+    public void IIconService_签名与任务书一致()
+    {
+        AssertMembers(typeof(IIconService), "TryGetIconPng");
+        AssertMethod(typeof(IIconService), "TryGetIconPng", typeof(bool), typeof(string), typeof(string), typeof(int), typeof(int), typeof(byte[]));
+        AssertParameterNames(typeof(IIconService), "TryGetIconPng", "path", "iconPath", "iconIndex", "size", "png");
+        Assert.True(typeof(IIconService).GetMethod("TryGetIconPng")!.GetParameters()[4].IsOut);
+    }
+
+    [Fact]
+    public void IBackupManifestStore_签名与任务书一致()
+    {
+        AssertMembers(typeof(IBackupManifestStore), "TryGetCoveredEntry", "TryRead", "Validate", "Write");
+        AssertMethod(typeof(IBackupManifestStore), "TryRead", typeof(Core.Models.BackupManifest));
+        AssertMethod(typeof(IBackupManifestStore), "Validate", typeof(Core.Models.BackupManifestValidation));
+        AssertMethod(typeof(IBackupManifestStore), "Write", typeof(void), typeof(Core.Models.BackupManifest));
+        AssertMethod(typeof(IBackupManifestStore), "TryGetCoveredEntry", typeof(bool), typeof(string), typeof(Core.Models.BackupManifestEntry));
+        AssertParameterNames(typeof(IBackupManifestStore), "TryGetCoveredEntry", "sourcePath", "entry");
+    }
+
+    [Fact]
+    public void IBackupGate_签名与任务书一致()
+    {
+        AssertMembers(typeof(IBackupGate), "CanDelete", "CanMaintain");
+        AssertMethod(typeof(IBackupGate), "CanMaintain", typeof(bool), typeof(string));
+        AssertMethod(typeof(IBackupGate), "CanDelete", typeof(bool), typeof(string), typeof(string));
+        AssertParameterNames(typeof(IBackupGate), "CanMaintain", "reason");
+        AssertParameterNames(typeof(IBackupGate), "CanDelete", "sourcePath", "reason");
+    }
+
     private static void AssertMethod(Type contract, string name, Type returnType, params Type[] parameterTypes)
     {
         MethodInfo? method = contract.GetMethod(name, BindingFlags.Public | BindingFlags.Instance);

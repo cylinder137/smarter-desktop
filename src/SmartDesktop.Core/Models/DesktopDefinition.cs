@@ -30,6 +30,16 @@ public sealed record DesktopDefinition
     [JsonPropertyName("kind")]
     public DesktopKind Kind { get; init; } = DesktopKind.Normal;
 
+    /// <summary>
+    /// 所属用户名（ADR-023）；仓库内桌面为 <see langword="null"/>。
+    /// </summary>
+    /// <remarks>
+    /// 只有 <see cref="DesktopKind.External"/> 会带用户名；
+    /// 旧 <c>desktops.json</c> 没有该字段时按 <see langword="null"/> 读取（向后兼容）。
+    /// </remarks>
+    [JsonPropertyName("owner")]
+    public string? Owner { get; init; }
+
     /// <summary>该桌面包含的链接库条目 id 集合。</summary>
     [JsonPropertyName("shortcutIds")]
     public List<string> ShortcutIds { get; init; } = [];

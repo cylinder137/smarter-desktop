@@ -17,4 +17,13 @@ public static class ElevationOperationKinds
 
     /// <summary>把仓库内的 .lnk 复制回公共桌面，使其成为通用项（ADR-19）。</summary>
     public const string RestoreToPublicDesktop = "restoreToPublicDesktop";
+
+    /// <summary>把仓库 links 内的 .lnk 复制到指定用户桌面（ADR-025）。</summary>
+    public const string WriteToUserDesktop = "writeToUserDesktop";
+
+    /// <summary>删除指定用户桌面内的指定 .lnk（ADR-25；必须过备份闸门）。</summary>
+    public const string DeleteFromUserDesktop = "deleteFromUserDesktop";
+
+    /// <summary>枚举全部用户桌面并把 .lnk 副本备份进 links（ADR-026）。</summary>
+    public const string BackupUserDesktops = "backupUserDesktops";
 }

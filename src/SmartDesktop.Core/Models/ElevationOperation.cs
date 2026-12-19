@@ -25,4 +25,27 @@ public sealed record ElevationOperation
     /// </summary>
     [JsonPropertyName("targetDirectory")]
     public string? TargetDirectory { get; init; }
+
+    /// <summary>
+    /// 目标用户名（可选，ADR-25 / ADR-026）。
+    /// </summary>
+    /// <remarks>
+    /// <strong>只是意图声明，不是白名单根</strong>：子进程必须自行枚举用户桌面，
+    /// 用自己枚举到的集合复核目标路径（ADR-15 第 3 条同一原则）。
+    /// </remarks>
+    [JsonPropertyName("owner")]
+    public string? Owner { get; init; }
+
+    /// <summary>
+    /// 删除凭据：备份清单中记录的源文件哈希（ADR-026 / ADR-027）。
+    /// </summary>
+    /// <remarks>
+    /// 子进程必须独立复核备份副本存在且哈希匹配，否则拒绝该项删除。
+    /// </remarks>
+    [JsonPropertyName("backupEntrySha256")]
+    public string? BackupEntrySha256 { get; init; }
+
+    /// <summary>删除凭据：备份清单中登记的源路径（ADR-026 / ADR-027）。</summary>
+    [JsonPropertyName("backupSourcePath")]
+    public string? BackupSourcePath { get; init; }
 }

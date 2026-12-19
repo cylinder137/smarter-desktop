@@ -31,6 +31,9 @@ public sealed class CoreServiceProviderTests
         typeof(ILibraryItemEditor),
         typeof(IRepositoryInitializer),
         typeof(ILegacyShortcutCleaner),
+        typeof(IIconService),
+        typeof(IBackupManifestStore),
+        typeof(IBackupGate),
     ];
 
     [Fact]
@@ -101,6 +104,27 @@ public sealed class CoreServiceProviderTests
     }
 
     [Fact]
+    public void 三个新契约未交付实现时按可降级缺项处理()
+    {
+        using var dir = new TempDirectory();
+        var provider = CreateProvider(dir);
+        var noRoot = new CoreServiceProvider(null, null, null, new LocalStateStore(dir.Combine("missing.json")));
+
+        // 图标提取不要仓库根（ADR-024）：没有仓库根也只是"还没装上"。
+        AppServicesUnavailableException iconError = Assert.Throws<AppServicesUnavailableException>(() => { _ = noRoot.Icons; });
+        Assert.DoesNotContain("仓库位置", iconError.Message);
+
+        // 备份清单与备份闸门要仓库根（ADR-026 / ADR-027）。
+        AppServicesUnavailableException manifestError = Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.BackupManifestStore; });
+        Assert.Contains("暂时不能删除其他用户桌面的图标", manifestError.Message);
+        Assert.Throws<AppServicesUnavailableException>(() => { _ = provider.BackupGate; });
+
+        // 仓库根未知时同样可降级：抛可捕获异常，而不是让进程退出。
+        AppServicesUnavailableException noRootError = Assert.Throws<AppServicesUnavailableException>(() => { _ = noRoot.BackupGate; });
+        Assert.Contains("仓库位置", noRootError.Message);
+    }
+
+    [Fact]
     public void 宿主注入的实现优先于内置实现()
     {
         using var dir = new TempDirectory();
@@ -162,6 +186,11 @@ public sealed class CoreServiceProviderTests
 
         // C 轨已交付：旧桌面残留清理也能取到（6.4 / ADR-17 G7）。
         Assert.True(slots.ContainsKey(typeof(ILegacyShortcutCleaner)));
+
+        // 本轮新增的三个契约实现尚未交付，按"缺项"处理，不静默降级（ADR-17）。
+        Assert.False(slots.ContainsKey(typeof(IIconService)));
+        Assert.False(slots.ContainsKey(typeof(IBackupManifestStore)));
+        Assert.False(slots.ContainsKey(typeof(IBackupGate)));
     }
 
     private static CoreServiceProvider CreateProvider(TempDirectory dir) =>

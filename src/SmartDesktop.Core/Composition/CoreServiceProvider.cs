@@ -1,5 +1,6 @@
 using SmartDesktop.Core.Contracts;
 using SmartDesktop.Core.Desktops;
+using SmartDesktop.Core.Diagnostics;
 using SmartDesktop.Core.Migration;
 using SmartDesktop.Core.Models;
 using SmartDesktop.Core.Shell;
@@ -112,6 +113,28 @@ public sealed class CoreServiceProvider
 
     /// <summary>清理旧桌面文件夹残留快捷方式（C 轨实现，6.4 / ADR-17 G7）。</summary>
     public ILegacyShortcutCleaner LegacyShortcutCleaner => Resolve<ILegacyShortcutCleaner>();
+
+    /// <summary>图标提取（B 轨实现，ADR-024）。</summary>
+    /// <remarks>
+    /// <strong>不要仓库根</strong>：未初始化 / 卸载场景也要能取图标，
+    /// 因此本工厂不调用 <c>RequireRepositoryRoot()</c>。
+    /// </remarks>
+    public IIconService Icons => Resolve<IIconService>();
+
+    /// <summary>备份清单（C 轨实现，ADR-026）。</summary>
+    /// <remarks>
+    /// <strong>要仓库根</strong>：清单文件是 <c>&lt;root&gt;\.smartsd\backup-manifest.json</c>。
+    /// 仓库根未知或实现未交付时抛 <see cref="AppServicesUnavailableException"/>，
+    /// 调用方必须降级为「禁止删除」，不得导致进程退出。
+    /// </remarks>
+    public IBackupManifestStore BackupManifestStore => Resolve<IBackupManifestStore>();
+
+    /// <summary>备份闸门（C 轨实现，ADR-027）。</summary>
+    /// <remarks>
+    /// <strong>要仓库根</strong>：闸门要读备份清单（<c>&lt;root&gt;\.smartsd\backup-manifest.json</c>）。
+    /// 缺能力时同样按可降级方式失败：默认拒绝删除，而不是放行。
+    /// </remarks>
+    public IBackupGate BackupGate => Resolve<IBackupGate>();
 
     /// <summary>
     /// 提权子进程入口（B 轨实现，DESIGN.md 2.2 / 7.5）。
@@ -236,7 +259,52 @@ public sealed class CoreServiceProvider
                 Resolve<IKnownFolderService>(),
                 Resolve<ILibraryService>()),
             [typeof(ILegacyShortcutCleaner)] = () => new LegacyShortcutCleaner(),
+
+            // ADR-024：图标提取**不要**仓库根（未初始化 / 卸载场景也要能取图标）。
+            [typeof(IIconService)] = () => throw NotYetDelivered("图标提取", "B 轨"),
+
+            // ADR-026 / ADR-027：备份清单与备份闸门**要**仓库根（读 <root>\.smartsd\backup-manifest.json）。
+            [typeof(IBackupManifestStore)] = () => throw BackupCapabilityUnavailable("备份清单"),
+            [typeof(IBackupGate)] = () => throw BackupCapabilityUnavailable("备份闸门"),
         };
+    }
+
+    /// <summary>
+    /// 某项能力尚未交付时的缺项异常（ADR-17 组合根加载器契约）。
+    /// </summary>
+    /// <param name="displayName">面向用户的能力名称。</param>
+    /// <param name="track">负责实现的轨道。</param>
+    /// <returns>可被调用方捕获并降级处理的异常。</returns>
+    private static Exception NotYetDelivered(string displayName, string track)
+    {
+        AppLog.Warn(AppLogCategories.Unspecified, $"组合根缺少能力：{displayName}（待 {track} 交付）。");
+        return new AppServicesUnavailableException($"「{displayName}」这项能力还没装上。");
+    }
+
+    /// <summary>
+    /// 备份相关能力的缺项处理（ADR-026 / ADR-027）。
+    /// </summary>
+    /// <remarks>
+    /// 备份清单与备份闸门都绑定 <c>&lt;root&gt;\.smartsd\backup-manifest.json</c>，
+    /// 因此**要仓库根**；仓库根未知时同样不可用。
+    /// 两种情况都抛可捕获的 <see cref="AppServicesUnavailableException"/>，
+    /// 调用方据此降级为「禁止删除」，绝不导致进程退出。
+    /// </remarks>
+    /// <param name="displayName">面向用户的能力名称。</param>
+    /// <returns>可被调用方捕获并降级处理的异常。</returns>
+    private Exception BackupCapabilityUnavailable(string displayName)
+    {
+        try
+        {
+            RequireRepositoryRoot();
+        }
+        catch (AppServicesUnavailableException)
+        {
+            return new AppServicesUnavailableException("还没找到仓库位置，暂时不能管理其他用户桌面的图标。");
+        }
+
+        AppLog.Warn(AppLogCategories.Unspecified, $"组合根缺少能力：{displayName}（待实现轨交付）。");
+        return new AppServicesUnavailableException($"「{displayName}」这项能力还没装上，暂时不能删除其他用户桌面的图标。");
     }
 
     private string RequireRepositoryRoot()
@@ -288,6 +356,9 @@ public sealed class CoreServiceProvider
         nameof(ILibraryItemEditor) => "图标仓库治理",
         nameof(IRepositoryInitializer) => "仓库初始化",
         nameof(ILegacyShortcutCleaner) => "旧桌面残留清理",
+        nameof(IIconService) => "图标提取",
+        nameof(IBackupManifestStore) => "备份清单",
+        nameof(IBackupGate) => "备份闸门",
         _ => contractType.Name,
     };
 }

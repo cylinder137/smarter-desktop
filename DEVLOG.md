@@ -62,6 +62,49 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [A] 契约与模型第 2 版:跨用户枚举 / 外部桌面 / 图标提取 / 备份清单与闸门
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/A-contract-model`(基线 `feature/F-packaging` @ `0439119` = `main` `d5c180b` + 4 提交;**未合 main、未推 origin**)
+- **改动原因**:验收方 2026-12-19 裁决「跨用户写入和删除都做上,安装后第一次运行即全量扫描所有用户桌面做备份,有这个备份在且后续自动刷新维护」;主轨据此起草 ADR-022 ~ ADR-027 草案(尚未裁决,按推荐决策执行)并下发本轨任务书。契约面由 ADR-018 冻结,本轮**只增不改**既有成员签名。
+- **改动内容**:
+  1. **契约新增**:`IKnownFolderService.GetAllUserDesktopPaths()`(ADR-022,默认实现占位);新契约 `IIconService`(ADR-024)、`IBackupManifestStore`(ADR-026)、`IBackupGate`(ADR-027)。
+  2. **模型新增**:`UserDesktopPath`、`BackupManifest`、`BackupManifestEntry`、`BackupManifestValidation`。
+  3. **模型修改**:`DesktopKind` 增 `External`(ADR-023,运行时枚举、不写入 `desktops.json`);`DesktopDefinition` 增 `Owner`;`ElevationOperation` 增 `Owner` / `BackupEntrySha256` / `BackupSourcePath`;`ElevationOperationKinds` 增 `writeToUserDesktop` / `deleteFromUserDesktop` / `backupUserDesktops`;`AppSettings` 增 `crossUserConsentShown` / `autoMaintainOnStartup`(**不加「是否已备份」布尔标记**,以 `backup-manifest.json` 是否存在为准,ADR-026 决策 3)。
+  4. **组合根**:新增 `Icons` / `BackupManifestStore` / `BackupGate` 三个契约成员与工厂。**明确结论**:`IIconService` **不要**仓库根(未初始化 / 卸载场景也要能取图标);`IBackupManifestStore` 与 `IBackupGate` **要**仓库根(读写 `<root>\.smartsd\backup-manifest.json`),缺能力时抛可捕获的 `AppServicesUnavailableException` 并降级为「禁止删除」,**绝不导致进程退出**。
+  5. **`ILibraryService`**:不改成员,仅在 XML 注释补「维护前需过备份闸门」。
+- **设计取舍**:新增 `GetAllUserDesktopPaths()` 会打断 6 个已有实现者(B 轨生产实现 + B / C / D / E 轨 5 个测试假件)。本轨不越界改别轨文件,改用**默认接口实现**占位:调用抛 `NotSupportedException`(响亮失败,避免「枚举到空列表」被误读成「本机没有别的用户」),B 轨按 ADR-022 在 `KnownFolderService` 上覆盖为真实实现即可。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Contracts/IKnownFolderService.cs` | L1-L2、L29-L45 | 增 `GetAllUserDesktopPaths()`(默认实现占位) |
+  | `src/SmartDesktop.Core/Contracts/IIconService.cs` | 新增,共 19 行 | 图标提取契约 |
+  | `src/SmartDesktop.Core/Contracts/IBackupManifestStore.cs` | 新增,共 22 行 | 备份清单契约 |
+  | `src/SmartDesktop.Core/Contracts/IBackupGate.cs` | 新增,共 15 行 | 备份闸门契约 |
+  | `src/SmartDesktop.Core/Contracts/ILibraryService.cs` | L12-L15 | 注释补「维护前需过备份闸门」 |
+  | `src/SmartDesktop.Core/Models/UserDesktopPath.cs` | 新增,共 24 行 | 跨用户枚举结果模型 |
+  | `src/SmartDesktop.Core/Models/BackupManifest.cs` | 新增,共 21 行 | 备份清单索引 |
+  | `src/SmartDesktop.Core/Models/BackupManifestEntry.cs` | 新增,共 30 行 | 备份清单条目 |
+  | `src/SmartDesktop.Core/Models/BackupManifestValidation.cs` | 新增,共 24 行 | 备份清单校验结果 |
+  | `src/SmartDesktop.Core/Models/DesktopKind.cs` | L12-L15 | 增 `External` |
+  | `src/SmartDesktop.Core/Models/DesktopDefinition.cs` | L33-L42 | 增 `Owner` |
+  | `src/SmartDesktop.Core/Models/ElevationOperation.cs` | L28-L50 | 增 `Owner` / `BackupEntrySha256` / `BackupSourcePath` |
+  | `src/SmartDesktop.Core/Models/ElevationOperationKinds.cs` | L20-L28 | 增 3 个提权 op 常量 |
+  | `src/SmartDesktop.Core/Models/AppSettings.cs` | L69-L84 | 增 `crossUserConsentShown` / `autoMaintainOnStartup` |
+  | `src/SmartDesktop.Core/Composition/CoreServiceProvider.cs` | L3、L117-L138、L262-L268、L272-L309、L359-L361 | 3 个契约成员 + 工厂 + 可降级缺项处理 |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSurfaceV3ModelTests.cs` | 新增,共 204 行 | 新模型往返与向后兼容(10 例) |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSignatureTests.cs` | L75-L123 | 4 个新契约 + `IKnownFolderService` 新成员签名核对(4 例) |
+  | `tests/SmartDesktop.Core.Tests/Storage/CoreServiceProviderTests.cs` | L34-L36、L106-L126、L189-L193 | 契约面补 3 项 + 缺项降级用例(1 例) |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;新增契约与模型文件删除即可;既有文件的局部改动按上表行号还原。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **Core 314 / App 78 全绿**(基线 Core 299 / App 78,本轮新增 15 例)。
+  - 新增模型均有 JSON 往返单测,含旧数据缺字段的向后兼容(`owner` / `crossUserConsentShown` / 提权三新字段缺失时按默认值读取)。
+  - `ContractSignatureTests` 用反射核对 4 个新契约与 `IKnownFolderService` 新成员的**方法名、参数类型、参数名、返回类型**。
+  - 组合根三个新成员在实现未交付时按「缺项」抛可降级异常;`IIconService` 的失败信息不含「仓库位置」,证明其工厂未调用 `RequireRepositoryRoot()`。
+  - `DesktopKind.External` 不触发 CS8509:全仓无 `switch` 覆盖该枚举,均为等值比较。
+  - 写入边界核对:`git status` 只含 `Core/Contracts` / `Core/Models` / `Core/Composition` 与 `tests/.../Models` / `tests/.../Storage`,未触碰 B / C / D / E 轨文件。
+  - 未 push origin;合入 main 由验收方推进。
+
 ### [F] 最终打包基线(含 B 轨自启修复)+ 实机测试 / Debug 指南
 
 - **提交**：与本条记录同一提交

@@ -9,5 +9,8 @@ public enum DesktopKind
     Normal,
 
     /// <summary>文件仓库（<c>&lt;root&gt;\files</c>）：不可删除，可重命名显示名。</summary>
-    Files
+    Files,
+
+    /// <summary>外部用户桌面（ADR-023）：运行时枚举得到，<strong>不写入</strong> <c>desktops.json</c>。</summary>
+    External
 }
