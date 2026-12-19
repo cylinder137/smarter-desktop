@@ -18,7 +18,7 @@
   - `BackupManifestValidation Validate()` —— 可解析 + 每个条目的 `links` 副本存在且哈希匹配;失败项给出面向用户的中文原因;
   - `void Write(BackupManifest manifest)` —— 原子写;
   - `bool TryGetCoveredEntry(string sourcePath, out BackupManifestEntry? entry)` —— 判断某源路径是否已被备份覆盖且副本完好。
-- 条目字段以 A 轨落地的 `BackupManifestEntry` 为准:`sourcePath` / `linkFileName` / `size` / `writtenAt` / `sha256`。**不得**使用草案里的 `backupEntryId` —— id 证明不了副本未损坏,哈希才是证据。
+- 条目字段**以 DESIGN.md 3.2.1 为准**(不是以任何轨道的代码为准):`sourcePath` / `linkFileName` / `size` / `writtenAt` / `sha256`,其中 `size` / `writtenAt` / `sha256` 是**副本**的指纹。**不得**使用草案里的 `backupEntryId` —— id 证明不了副本未损坏,哈希才是证据。
 - **备份本体就是链接库**:副本在 `<root>\links`,本契约只管索引与判据,**不新建备份目录、不复制备份文件**(ADR-026 决策 1)。
 
 ### 2. `IBackupGate` 实现(ADR-027)

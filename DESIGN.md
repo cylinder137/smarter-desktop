@@ -283,6 +283,7 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
       "folderName": "默认桌面",
       "path": "D:\\SmartDesktop\\默认桌面",
       "kind": "Normal",
+      "owner": null,
       "shortcutIds": ["a3f1c9d2e5b64a7c8d9e0f1a2b3c4d5e"],
       "createdAt": "2026-12-18T08:05:00Z"
     },
@@ -292,6 +293,7 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
       "folderName": "files",
       "path": "D:\\SmartDesktop\\files",
       "kind": "Files",
+      "owner": null,
       "shortcutIds": [],
       "createdAt": "2026-12-18T08:05:00Z"
     }
@@ -299,7 +301,8 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 }
 ```
 
-- `kind`:`Normal` 普通桌面 | `Files` 文件仓库(不可删除,可重命名显示名)。
+- `kind`:`Normal` 普通桌面 | `Files` 文件仓库(不可删除,可重命名显示名)| `External` 外部用户桌面(ADR-023,**运行时枚举得到,不写入本文件**)。
+- `owner`:所属用户名(ADR-023)。仓库内桌面恒为 `null`;`External` 桌面带用户名。旧数据缺该字段时按 `null` 读取。
 - `shortcutIds`:该桌面包含的链接库条目 id 集合。
 - `currentDesktopId`:与 settings.json 的 `currentDesktopId` 冗余保存一份,便于崩溃后恢复;以 settings 为准。
 
@@ -326,6 +329,8 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
     "autoHideOnIdle": false,
     "idleHideSeconds": 30
   },
+  "crossUserConsentShown": false,
+  "autoMaintainOnStartup": false,
   "legacyCleanupPrompted": false,
   "oneDriveConflictWarned": false
 }
@@ -338,6 +343,8 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 - `restoreLastDesktopOnStartup`:启动时自动切换到上次桌面(6.4 通用组),默认关闭。
 - `theme` / `uiLanguage` / `startupDelaySeconds`:主题(跟随系统 / 浅色 / 深色)、界面语言、开机后悬浮球延迟出现的秒数(ADR-13)。
 - `floatingBall.placement`:用户手动摆放后的位置(所在显示器 + 相对百分比),为 null 时用默认停靠位置(5.2)。
+- `crossUserConsentShown`:是否已展示过「会读取并备份其他用户桌面」的隐私告知(ADR-22 决策 4)。跨用户备份前**必须先明示并取得同意**。
+- `autoMaintainOnStartup`:启动时是否自动执行一次维护(ADR-27 决策 5)。自动维护**仍受备份闸门约束**:备份清单缺失或校验失败时只允许只读扫描,不得删除。
 
 ### 3.5 存储约定
 

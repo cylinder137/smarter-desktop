@@ -62,6 +62,31 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [DOC] 补 DESIGN 3.3 / 3.4 两处 schema 缺口 + 记录契约面 v3 对齐与已知偶发项
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:A 轨收尾核对发现两处**代码与已裁决文档的漂移**(已由 A 轨改码对齐)与两处 **DOC 车道的文档缺口**(归验收方)。另有一处 A 轨未提的缺口由验收方在核对时发现,一并补齐。
+- **改动内容**:
+  1. **DESIGN 3.3 desktops.json**:两个示例条目补 `"owner": null`;字段说明补 `owner` 一行(仓库内桌面恒为 `null`,`External` 桌面带用户名,旧数据缺字段按 `null` 读);`kind` 取值补 **`External`** —— 该取值由 ADR-023 决策 1 引入,原文只列了 `Normal` / `Files`,属漏更新。
+  2. **DESIGN 3.4 settings.json**:示例在 `floatingBall` 之后补 `"crossUserConsentShown": false` 与 `"autoMaintainOnStartup": false`(位置与模型字段顺序一致);字段说明补两行(ADR-22 决策 4 的隐私告知记录;ADR-27 决策 5 的启动自动维护,仍受备份闸门约束)。
+  3. **C 轨任务书**:`backup-manifest.json` 条目字段的依据由「以 A 轨落地的 `BackupManifestEntry` 为准」改为「**以 DESIGN.md 3.2.1 为准**」—— 铁律是文档为准,不能以另一轨的代码为准。
+  4. **B 轨任务书**:新增第 6 项「顺带修一个已知偶发项」—— 全量测试偶发 `AppLogTests.并发写入_不丢行且每行完整` 失败(读日志时 `IOException`;单跑 8/8、全量复跑通过),归属 B 轨 `Core/Diagnostics/**`,要求在 **F 轨出实机测试包之前**收口。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L286 | 3.3 补 `owner` 与 `kind` 的 `External` 取值 |
+  | `DESIGN.md` | L332 | 3.4 补 `crossUserConsentShown` / `autoMaintainOnStartup` |
+  | `docs/wave2/B-TRACK-BRIEF-V3.md` | L58 | 新增第 6 项:已知偶发项(AppLog 并发读写) |
+  | `docs/wave2/C-TRACK-BRIEF-V3.md` | L21 | 条目字段依据改为「以 DESIGN 3.2.1 为准」 |
+  | `DEVLOG.md` | L65-L88 | 本条记录 |
+- **回滚方式**:`git revert <本条提交 hash>`;或按上表行号还原四处改动。
+- **验证**:
+  - DESIGN 3.3 / 3.4 的示例与字段说明现在与 `DesktopDefinition` / `AppSettings` 的实际字段顺序逐项一致(逐条比对 `JsonPropertyName` 序列:`kind` → `owner` → `shortcutIds`;`floatingBall` → `crossUserConsentShown` → `autoMaintainOnStartup` → `legacyCleanupPrompted`)。
+  - `UserDesktopPath` 已回到 ADR-022 决策 5 的五字段(`userName` / `desktopPath` / `exists` / `hasShortcut` / `accessible`),「跳过原因」不进数据(ADR-022 决策 3:只记日志,7.7)。
+  - `BackupManifestEntry` 已回到 DESIGN 3.2.1 的五字段(`sourcePath` / `linkFileName` / `size` / `writtenAt` / `sha256`)。
+  - 已知偶发项:`AppLogTests.并发写入_不丢行且每行完整` 在全量 `dotnet test` 下偶发 `IOException`(单跑该类 8/8 通过、全量复跑通过),已登记为待 B 轨收口项,**非本轮回归**。
+
 ### [DOC] 下发 B / C 两轨任务书(第 3 版):跨用户桌面枚举与图标提取 / 备份清单与备份闸门
 
 - **提交**:与本条记录同一提交

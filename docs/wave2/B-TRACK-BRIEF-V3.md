@@ -55,7 +55,13 @@
 - 在 `Core/Composition/CoreServiceProvider.cs` 中接入 `IIconService` 成员与工厂(**只改 B 轨自己的成员与工厂**;C 轨同期也在改这个文件,按成员分块提交,不要顺手改别人的成员)。
 - `GetAllUserDesktopPaths()` 的默认实现**不需要**在契约里删掉,但 B 轨的 `KnownFolderService` 必须是真实实现。
 
-### 6. 测试(归 `tests/SmartDesktop.Core.Tests/Shell/`,**不要新建目录**)
+### 6. 顺带修一个已知偶发项(非本轮回归,但在真机打包前必须消掉)
+
+- 现象:全量 `dotnet test` 偶发一例失败 —— `AppLogTests.并发写入_不丢行且每行完整`(读日志文件时抛 `IOException`);单跑该测试类 8/8 通过、全量复跑也通过。
+- 归属:`Core/Diagnostics/AppLog.cs` 与 `tests/SmartDesktop.Core.Tests/Diagnostics/AppLogTests.cs` 属 **B 轨**。
+- 要求:让**并发写日志 + 读日志**在文件被占用时不抛异常(例如以 `FileShare.ReadWrite` 打开并对 `IOException` 做有界重试),并加一条能稳定复现并发读写的用例。**这条在 F 轨出实机测试包之前必须收口** —— 打包给用户复现时,偶发红测会直接变成「装完就报错」的观感。
+
+### 7. 测试(归 `tests/SmartDesktop.Core.Tests/Shell/`,**不要新建目录**)
 
 - `UserDesktopPathGuard` 四类拒绝:**拒绝非 `.lnk` / 拒绝 payload 指定用户根 / 拒绝重解析点 / 拒绝无备份删除**。
 - `GetAllUserDesktopPaths()`:跳过重解析点、无权限用户跳过不抛异常、`Public` 不混入。
