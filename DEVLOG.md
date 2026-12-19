@@ -62,6 +62,29 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [A] 契约面 v3 对齐已裁决文档:UserDesktopPath 五字段 + 备份清单条目五字段
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/A-contract-v3-align`(基线 `main` = `1dceee1`,含 ADR-022~027 裁决入库)
+- **改动原因**:上一提交 `7d15a73` 依据的是**任务书**(会话下发,未入库)里的字段表;而 2026-12-19 裁决入库后的权威文档对这两处给了不同形状。按铁律「代码与文档冲突以文档为准」,本提交把代码对齐到已裁决文档:
+  1. **ADR-022 决策 5**:`UserDesktopPath` 模型五字段 = 用户名 / `DesktopPath` / `Exists` / `HasShortcut` / `Accessible`。原实现按任务书落的 `ProfilePath` / `IsCurrentUser` / `SkipReason` 三字段不在裁决文本内,予以移除;无权限的目录按决策 3 一律跳过并只记日志(7.7),因此不再有面向用户的「跳过原因」字段。
+  2. **DESIGN.md 3.2.1**(`backup-manifest.json` 示例 + 字段表):清单条目五字段 = `sourcePath` / `linkFileName` / `size` / `writtenAt` / `sha256`,其中 `size` / `writtenAt` / `sha256` 均为**副本**的指纹(删除闸门凭据)。原实现按任务书落的 `linksFileName` / `sizeBytes` / `lastWriteTimeUtc` 键名与 `owner` / `backedUpAt` 两字段,改为与文档一致。
+  - `BackupManifest` 根(`schemaVersion` / `completedAt` / `scanRoots` / `entries`)与文档一致,未改;`BackupManifestValidation` 文档未规定形状,维持任务书版本。
+- **改动内容**:重写 `UserDesktopPath.cs` 与 `BackupManifestEntry.cs`;同步 `ContractSurfaceV3ModelTests` 的三个用例(往返、无权限用户、清单条目)。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.Core/Models/UserDesktopPath.cs` | 全文件,共 28 行 | 对齐 ADR-022 决策 5 的五字段 |
+  | `src/SmartDesktop.Core/Models/BackupManifestEntry.cs` | 全文件,共 24 行 | 对齐 DESIGN 3.2.1 的五字段(键名 `linkFileName` / `size` / `writtenAt`,语义为副本) |
+  | `tests/SmartDesktop.Core.Tests/Models/ContractSurfaceV3ModelTests.cs` | L26-L47、L53-L69、L84-L110 | 三个用例同步新字段与键名 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;本提交只改 A 轨自有文件,回滚不影响其他轨道。
+- **验证**:
+  - `dotnet build` 0 错 0 警告;`dotnet test` **Core 314 / App 78 全绿**。
+  - 首次全量跑出现 1 例 `AppLogTests.并发写入_不丢行且每行完整` 失败(读日志文件时 IOException),属并行执行偶发:单跑该类 **8/8 通过**,全量复跑 314/314 通过;本提交只改模型,与该用例无因果关系。
+  - 逐字段核对:ADR-022 决策 5 五字段 ✓;DESIGN 3.2.1 条目五键名 ✓ 且 `size` / `writtenAt` / `sha256` 已按文档改为副本语义;提权 payload 侧 `backupEntrySha256` + `backupSourcePath` 与 3.2.1 末行一致,未改。
+  - 写入边界核对:只含 `Core/Models/**` 与 `tests/.../Models/**`,未触碰 B / C / D / E 轨文件。
+  - 未 push origin;合入 main 由验收方推进。
+
 ### [DOC] 裁决并入库 ADR-022~027 + 补建 ADR-020 + 契约面 v3 冻结
 
 - **提交**:与本条记录同一提交

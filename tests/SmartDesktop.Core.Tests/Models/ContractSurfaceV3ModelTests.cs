@@ -24,43 +24,49 @@ public sealed class ContractSurfaceV3ModelTests
         var value = new UserDesktopPath
         {
             UserName = "tester",
-            ProfilePath = @"C:\Users\tester",
             DesktopPath = @"C:\Users\tester\Desktop",
-            IsCurrentUser = true,
-            SkipReason = null,
+            Exists = true,
+            HasShortcut = true,
+            Accessible = true,
         };
 
         string json = JsonSerializer.Serialize(value, Options);
         Assert.Contains("\"userName\": \"tester\"", json);
-        Assert.Contains("\"profilePath\"", json);
         Assert.Contains("\"desktopPath\"", json);
-        Assert.Contains("\"isCurrentUser\": true", json);
+        Assert.Contains("\"exists\": true", json);
+        Assert.Contains("\"hasShortcut\": true", json);
+        Assert.Contains("\"accessible\": true", json);
 
         UserDesktopPath? restored = JsonSerializer.Deserialize<UserDesktopPath>(json, Options);
         Assert.Equal("tester", restored!.UserName);
         Assert.Equal(@"C:\Users\tester\Desktop", restored.DesktopPath);
-        Assert.True(restored.IsCurrentUser);
-        Assert.Null(restored.SkipReason);
+        Assert.True(restored.Exists);
+        Assert.True(restored.HasShortcut);
+        Assert.True(restored.Accessible);
     }
 
     [Fact]
-    public void UserDesktopPath_无权限时桌面为空且带跳过原因()
+    public void UserDesktopPath_无权限或缺失时桌面为空且不可访问()
     {
         var value = new UserDesktopPath
         {
             UserName = "other",
-            ProfilePath = @"C:\Users\other",
             DesktopPath = null,
-            SkipReason = "没有权限读取这个用户的桌面，已跳过。",
+            Exists = false,
+            HasShortcut = false,
+            Accessible = false,
         };
 
         string json = JsonSerializer.Serialize(value, Options);
         Assert.Contains("\"desktopPath\": null", json);
-        Assert.Contains("skipReason", json);
+        Assert.Contains("\"exists\": false", json);
+        Assert.Contains("\"accessible\": false", json);
 
         UserDesktopPath? restored = JsonSerializer.Deserialize<UserDesktopPath>(json, Options);
         Assert.Null(restored!.DesktopPath);
-        Assert.NotNull(restored.SkipReason);
+        Assert.False(restored.Exists);
+        Assert.False(restored.HasShortcut);
+        Assert.False(restored.Accessible);
     }
 
     [Fact]
@@ -75,12 +81,10 @@ public sealed class ContractSurfaceV3ModelTests
                 new BackupManifestEntry
                 {
                     SourcePath = @"C:\Users\other\Desktop\工具.lnk",
-                    Owner = "other",
-                    LinksFileName = "工具.lnk",
-                    SizeBytes = 1234,
-                    LastWriteTimeUtc = new DateTime(2026, 12, 18, 7, 0, 0, DateTimeKind.Utc),
+                    LinkFileName = "工具.lnk",
+                    Size = 1234,
+                    WrittenAt = new DateTime(2026, 12, 18, 7, 0, 0, DateTimeKind.Utc),
                     Sha256 = "0123456789abcdef",
-                    BackedUpAt = new DateTime(2026, 12, 19, 7, 59, 0, DateTimeKind.Utc),
                 },
             ],
         };
@@ -91,8 +95,9 @@ public sealed class ContractSurfaceV3ModelTests
         Assert.Contains("\"scanRoots\"", json);
         Assert.Contains("\"entries\"", json);
         Assert.Contains("\"sourcePath\"", json);
-        Assert.Contains("\"linksFileName\"", json);
-        Assert.Contains("\"sizeBytes\": 1234", json);
+        Assert.Contains("\"linkFileName\"", json);
+        Assert.Contains("\"size\": 1234", json);
+        Assert.Contains("\"writtenAt\"", json);
         Assert.Contains("\"sha256\"", json);
 
         BackupManifest? restored = JsonSerializer.Deserialize<BackupManifest>(json, Options);
@@ -100,8 +105,9 @@ public sealed class ContractSurfaceV3ModelTests
         Assert.Equal(manifest.CompletedAt, restored!.CompletedAt);
         Assert.Single(restored.ScanRoots);
         BackupManifestEntry entry = Assert.Single(restored.Entries);
-        Assert.Equal("other", entry.Owner);
-        Assert.Equal(1234, entry.SizeBytes);
+        Assert.Equal("工具.lnk", entry.LinkFileName);
+        Assert.Equal(1234, entry.Size);
+        Assert.Equal(new DateTime(2026, 12, 18, 7, 0, 0, DateTimeKind.Utc), entry.WrittenAt);
         Assert.Equal("0123456789abcdef", entry.Sha256);
     }
 
