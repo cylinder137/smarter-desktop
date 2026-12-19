@@ -9,6 +9,10 @@ namespace SmartDesktop.Core.Contracts;
 /// 对应 DESIGN.md 3.2 / 7.2：全局唯一副本 + 每桌面清单；
 /// <c>removed</c> 条目在"更新链接库"时不回填（7.2.4）；
 /// 失效项只标记不自动删除（7.3.3）。
+/// <para>
+/// <strong>维护前需过备份闸门</strong>（ADR-027）：执行扫描 / 同步 / 删除类动作前，
+/// 必须先确认备份清单存在且覆盖将被删除的每一个 .lnk；未覆盖一律拒绝删除。
+/// </para>
 /// </remarks>
 public interface ILibraryService
 {

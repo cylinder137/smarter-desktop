@@ -66,6 +66,22 @@ public sealed record AppSettings : ISchemaVersioned
     [JsonPropertyName("floatingBall")]
     public FloatingBallSettings FloatingBall { get; init; } = new();
 
+    /// <summary>
+    /// 是否已展示过「会读取并备份其他用户桌面」的告知（ADR-022 / ADR-026）。
+    /// </summary>
+    /// <remarks>
+    /// 隐私告知义务：跨用户备份前必须明示并取得用户同意。
+    /// </remarks>
+    [JsonPropertyName("crossUserConsentShown")]
+    public bool CrossUserConsentShown { get; init; }
+
+    /// <summary>启动时是否自动执行一次维护（ADR-027 决策 5）。</summary>
+    /// <remarks>
+    /// 自动维护仍受备份闸门约束：备份缺失或校验失败时只允许只读扫描。
+    /// </remarks>
+    [JsonPropertyName("autoMaintainOnStartup")]
+    public bool AutoMaintainOnStartup { get; init; }
+
     /// <summary>是否已提示过"清理旧桌面文件夹残留快捷方式"。</summary>
     [JsonPropertyName("legacyCleanupPrompted")]
     public bool LegacyCleanupPrompted { get; init; }
