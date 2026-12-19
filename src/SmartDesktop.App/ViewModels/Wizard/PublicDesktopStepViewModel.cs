@@ -225,7 +225,7 @@ public sealed class PublicDesktopStepViewModel : WizardStepViewModel
             }
             else
             {
-                Services.DesktopLinks.AddShortcuts(targetDesktopId, Context.CollectedItemIds);
+                Services.Desktops.AddShortcuts(targetDesktopId, Context.CollectedItemIds);
             }
         }
 

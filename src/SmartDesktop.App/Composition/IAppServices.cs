@@ -54,9 +54,6 @@ public interface IAppServices
     /// <summary>悬浮球窗口样式（端口）。</summary>
     IWindowStyleService WindowStyles { get; }
 
-    /// <summary>桌面链接清单编辑（端口）。</summary>
-    IDesktopLinkEditor DesktopLinks { get; }
-
     /// <summary>链接库条目治理（端口）。</summary>
     ILibraryItemEditor LibraryItems { get; }
 

@@ -60,6 +60,42 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ---
 
+## 2026-12-19
+
+### [E] ADR-17 收口:删除被替代端口 IDesktopLinkEditor
+
+- **提交**:与本条记录同一提交
+- **分支**:`feature/E-ui-fluent`(独立 worktree)
+- **改动原因**:ADR-017 文末「验收方裁决」第 2 项要求:组合根就绪后删除 `App/Ports/**` 中被替代的端口、`AppServicesLoader` 改为从组合根反射装配。G1 / G3 / G4(`IWindowStyleService` / `ILibraryItemEditor` / `IRepositoryInitializer`)已在 `52ac29d` 删除;**G2 的 `IDesktopLinkEditor` 一直留着**,仅靠 `DesktopLinkEditorAdapter` 转发(当时的理由是"5 处视图模型引用,本轮只做端口接线不扩散")。组合根早已就绪,收口条件满足。
+- **改动内容**:
+  1. 删除 `App/Ports/IDesktopLinkEditor.cs`(27 行)与 `App/Services/DesktopLinkEditorAdapter.cs`(44 行)。两个成员 `SetShortcutIds` / `AddShortcuts` 与 ADR-18 §3 并入 `IDesktopService` 的签名**逐字相同**,转发层无独立职责。
+  2. `IAppServices` / `AppServices` / `LazyAppServices` / `AppServicesLoader.WithWindowHost` 与 `Assemble` 去掉 `DesktopLinks` 成员与构造参数;`LazyAppServices` 同时去掉因此不再需要的 `using SmartDesktop.App.Services;`。
+  3. 5 处视图模型调用点改用 `IDesktopService`(`Desktops`)。
+  4. 测试:删除 `FakeDesktopLinkEditor`(`FakeDesktopService` 已有等价实现,且去重改用 `StringComparer.Ordinal`,语义不弱于原假实现);`LazyAppServicesTests` 的 `DesktopLinks_ForwardsToDesktopService` 改为 `Desktops_AddShortcuts_ResolvesLazilyFromCompositionRoot`,断言不变。
+  5. **复核其余 6 个端口**(`IDialogService` / `IElevationPayloadWriter` / `IFileSystemProbe` / `IFolderPicker` / `IShellLauncher` / `IWindowHost`):逐个比对 `Core/Contracts/**` 全部成员,Core 契约面**无对应能力**,属 App 侧 UI / IO 关注点,按 ADR-17 决策 4 保留,不在本次收口范围。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `src/SmartDesktop.App/Ports/IDesktopLinkEditor.cs` | 删除 27 行 | 端口被 `IDesktopService` 替代 |
+  | `src/SmartDesktop.App/Services/DesktopLinkEditorAdapter.cs` | 删除 44 行 | 转发层随之删除 |
+  | `src/SmartDesktop.App/Composition/IAppServices.cs` | L54-L56 | 删除 `DesktopLinks` 成员 |
+  | `src/SmartDesktop.App/Composition/AppServices.cs` | 构造参数 / 空值校验 / 赋值 / 属性 | 删除 `desktopLinks` 四处 |
+  | `src/SmartDesktop.App/Composition/LazyAppServices.cs` | L118-L138 | 删除延迟转发的 `DesktopLinks` 属性与 `using` |
+  | `src/SmartDesktop.App/Composition/AppServicesLoader.cs` | `WithWindowHost` / `Assemble` / L525 注释 | 去掉装配参数,注释改为「已收口删除」 |
+  | `src/SmartDesktop.App/ViewModels/DesktopsPageViewModel.cs` | L155、L402 | 改用 `Desktops.AddShortcuts` / `SetShortcutIds` |
+  | `src/SmartDesktop.App/ViewModels/LibraryPageViewModel.cs` | L492 | 改用 `Desktops.AddShortcuts` |
+  | `src/SmartDesktop.App/ViewModels/Wizard/CreateDefaultDesktopStepViewModel.cs` | L105 | 改用 `Desktops.AddShortcuts` |
+  | `src/SmartDesktop.App/ViewModels/Wizard/PublicDesktopStepViewModel.cs` | L228 | 改用 `Desktops.AddShortcuts` |
+  | `tests/SmartDesktop.App.Tests/Fakes/FakeServices.cs` | 删除 39 行 | 删 `FakeDesktopLinkEditor` 及其装配 |
+  | `tests/SmartDesktop.App.Tests/LazyAppServicesTests.cs` | L118-L138 | 用例改名并改走 `Desktops` |
+- **回滚方式**:`git revert <本次提交>`;或恢复两个被删文件并把 5 处调用点改回 `DesktopLinks`。
+- **验证**:`dotnet build` **0 错误 0 警告**;`dotnet test` **App 78 通过 / 0 失败、Core 270 通过 / 0 失败**(用例数不变,仅一条用例改走 `IDesktopService`);全仓库检索 `IDesktopLinkEditor` / `DesktopLinkEditorAdapter` / `DesktopLinks` 仅剩 2 处说明性注释。
+- **注意事项**:
+  1. ADR-017 的 E 轨收口至此完成(G1 ~ G4 全部落地);`App/Ports/**` 剩余 6 个端口 + `Ports/Models/**` 属 App 侧自有抽象,再删需先有 Core 契约或新 ADR。
+  2. 真实组合根下 `IDesktopService` 的 `SetShortcutIds` / `AddShortcuts` 由 D 轨实现(`Core/Desktops/**`),本次未做真机验证,仅由单测与假实现覆盖。
+
+---
+
 ## 2026-12-18
 
 ### [E] 合入 main 并推送 origin(main 首次拥有 App UI 与 App.Tests)

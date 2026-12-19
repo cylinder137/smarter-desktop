@@ -152,7 +152,7 @@ public sealed class DesktopsPageViewModel : ViewModelBase
 
         try
         {
-            _services.DesktopLinks.AddShortcuts(desktopId, itemIds);
+            _services.Desktops.AddShortcuts(desktopId, itemIds);
             _services.Dialogs.ShowInfo(
                 "已加入",
                 $"已把 {itemIds.Count} 个图标加到「{row.DisplayName}」。");
@@ -399,7 +399,7 @@ public sealed class DesktopsPageViewModel : ViewModelBase
         await RunLongOperationAsync(
             (_, _) =>
             {
-                _services.DesktopLinks.SetShortcutIds(row.Id, selected);
+                _services.Desktops.SetShortcutIds(row.Id, selected);
                 return Task.CompletedTask;
             },
             "正在保存图标清单…").ConfigureAwait(true);

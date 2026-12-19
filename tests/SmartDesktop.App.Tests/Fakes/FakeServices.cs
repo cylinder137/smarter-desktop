@@ -425,41 +425,6 @@ public sealed class FakeWindowStyleService : IWindowStyleService
     }
 }
 
-public sealed class FakeDesktopLinkEditor : IDesktopLinkEditor
-{
-    private readonly FakeDesktopService _desktops;
-
-    public FakeDesktopLinkEditor(FakeDesktopService desktops)
-    {
-        _desktops = desktops;
-    }
-
-    public void SetShortcutIds(string desktopId, IReadOnlyCollection<string> shortcutIds)
-    {
-        int index = _desktops.Desktops.FindIndex(d => d.Id == desktopId);
-        if (index >= 0)
-        {
-            _desktops.Desktops[index] = _desktops.Desktops[index] with { ShortcutIds = shortcutIds.ToList() };
-        }
-    }
-
-    public void AddShortcuts(string desktopId, IReadOnlyCollection<string> shortcutIds)
-    {
-        int index = _desktops.Desktops.FindIndex(d => d.Id == desktopId);
-        if (index < 0)
-        {
-            return;
-        }
-
-        List<string> merged = _desktops.Desktops[index].ShortcutIds
-            .Concat(shortcutIds)
-            .Distinct()
-            .ToList();
-
-        _desktops.Desktops[index] = _desktops.Desktops[index] with { ShortcutIds = merged };
-    }
-}
-
 public sealed class FakeLibraryItemEditor : ILibraryItemEditor
 {
     private readonly FakeLibraryService _library;
@@ -670,7 +635,6 @@ public sealed class FakeBundle
     public FakeBundle()
     {
         Desktops = new FakeDesktopService(Settings);
-        DesktopLinks = new FakeDesktopLinkEditor(Desktops);
         LibraryItems = new FakeLibraryItemEditor(Library);
         Elevation.PayloadWriter = ElevationPayloads;
 
@@ -687,7 +651,6 @@ public sealed class FakeBundle
             Elevation,
             Settings,
             WindowStyles,
-            DesktopLinks,
             LibraryItems,
             Repository,
             FileSystem,
@@ -721,8 +684,6 @@ public sealed class FakeBundle
     public FakeElevationService Elevation { get; } = new();
 
     public FakeWindowStyleService WindowStyles { get; } = new();
-
-    public FakeDesktopLinkEditor DesktopLinks { get; }
 
     public FakeLibraryItemEditor LibraryItems { get; }
 

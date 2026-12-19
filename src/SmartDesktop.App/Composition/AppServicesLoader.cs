@@ -237,7 +237,6 @@ public static class AppServicesLoader
             source.Elevation,
             source.Settings,
             source.WindowStyles,
-            source.DesktopLinks,
             source.LibraryItems,
             source.Repository,
             source.FileSystem,
@@ -523,8 +522,8 @@ public static class AppServicesLoader
     /// 8.4 禁止的是 App 引用 <em>Core 内部实现类</em>，不禁止 App 构造自己的端口实现。</description></item>
     /// </list>
     /// <para>
-    /// <c>IDesktopLinkEditor</c> 的职责已由 ADR-18 §3 并入 <see cref="IDesktopService"/>，
-    /// 这里用 <see cref="DesktopLinkEditorAdapter"/> 转发，避免改动引用它的视图模型。
+    /// 桌面链接清单编辑端口 <c>IDesktopLinkEditor</c> 已按 ADR-17 决策 1 收口删除：
+    /// 其两个成员由 ADR-18 §3 并入 <see cref="IDesktopService"/>，视图模型直接用 <c>Desktops</c>。
     /// </para>
     /// </remarks>
     private static IAppServices? Assemble(Dictionary<Type, object> slots, List<string> missing)
@@ -577,7 +576,6 @@ public static class AppServicesLoader
             elevation!,
             settings!,
             windowStyles!,
-            new DesktopLinkEditorAdapter(desktops),
             libraryItems!,
             repository!,
             new FileSystemProbe(),

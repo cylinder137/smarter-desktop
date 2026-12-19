@@ -102,7 +102,7 @@ public sealed class CreateDefaultDesktopStepViewModel : WizardStepViewModel
         }
         else if (Context.CollectedItemIds.Count > 0)
         {
-            Services.DesktopLinks.AddShortcuts(target.Id, Context.CollectedItemIds);
+            Services.Desktops.AddShortcuts(target.Id, Context.CollectedItemIds);
             lines.Add($"已沿用现有的「{target.DisplayName}」。");
         }
 

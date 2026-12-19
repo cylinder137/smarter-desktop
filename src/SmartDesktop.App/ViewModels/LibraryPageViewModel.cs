@@ -489,7 +489,7 @@ public sealed class LibraryPageViewModel : ViewModelBase
         await RunLongOperationAsync(
             (_, _) =>
             {
-                _services.DesktopLinks.AddShortcuts(desktopId, [item.Id]);
+                _services.Desktops.AddShortcuts(desktopId, [item.Id]);
                 return Task.CompletedTask;
             },
             "正在加入桌面…").ConfigureAwait(true);

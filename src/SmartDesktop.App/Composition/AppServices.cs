@@ -24,7 +24,6 @@ public sealed class AppServices : IAppServices
     /// <param name="elevation">提权子进程。</param>
     /// <param name="settings">设置读写。</param>
     /// <param name="windowStyles">悬浮球窗口样式。</param>
-    /// <param name="desktopLinks">桌面链接清单编辑。</param>
     /// <param name="libraryItems">链接库条目治理。</param>
     /// <param name="repository">仓库初始化。</param>
     /// <param name="fileSystem">文件系统探测。</param>
@@ -47,7 +46,6 @@ public sealed class AppServices : IAppServices
         IElevationService elevation,
         ISettingsStore settings,
         IWindowStyleService windowStyles,
-        IDesktopLinkEditor desktopLinks,
         ILibraryItemEditor libraryItems,
         IRepositoryInitializer repository,
         IFileSystemProbe fileSystem,
@@ -69,7 +67,6 @@ public sealed class AppServices : IAppServices
         ArgumentNullException.ThrowIfNull(elevation);
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(windowStyles);
-        ArgumentNullException.ThrowIfNull(desktopLinks);
         ArgumentNullException.ThrowIfNull(libraryItems);
         ArgumentNullException.ThrowIfNull(repository);
         ArgumentNullException.ThrowIfNull(fileSystem);
@@ -91,7 +88,6 @@ public sealed class AppServices : IAppServices
         Elevation = elevation;
         Settings = settings;
         WindowStyles = windowStyles;
-        DesktopLinks = desktopLinks;
         LibraryItems = libraryItems;
         Repository = repository;
         FileSystem = fileSystem;
@@ -137,9 +133,6 @@ public sealed class AppServices : IAppServices
 
     /// <inheritdoc/>
     public IWindowStyleService WindowStyles { get; }
-
-    /// <inheritdoc/>
-    public IDesktopLinkEditor DesktopLinks { get; }
 
     /// <inheritdoc/>
     public ILibraryItemEditor LibraryItems { get; }

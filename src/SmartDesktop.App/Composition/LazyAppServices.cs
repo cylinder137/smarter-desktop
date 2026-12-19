@@ -1,5 +1,4 @@
 using SmartDesktop.App.Ports;
-using SmartDesktop.App.Services;
 using SmartDesktop.Core.Contracts;
 
 namespace SmartDesktop.App.Composition;
@@ -114,28 +113,6 @@ public sealed class LazyAppServices : IAppServices
 
     /// <inheritdoc/>
     public IRepositoryInitializer Repository => Get<IRepositoryInitializer>();
-
-    /// <inheritdoc/>
-    /// <remarks>
-    /// 端口职责已由 ADR-18 §3 并入 <see cref="IDesktopService"/>，这里按需转发；
-    /// <see cref="DesktopLinkEditorAdapter"/> 依赖 <see cref="Desktops"/>，因此同样延迟构造。
-    /// </remarks>
-    public IDesktopLinkEditor DesktopLinks
-    {
-        get
-        {
-            lock (_sync)
-            {
-                if (!_resolved.TryGetValue(typeof(IDesktopLinkEditor), out object? cached))
-                {
-                    cached = new DesktopLinkEditorAdapter(Desktops);
-                    _resolved[typeof(IDesktopLinkEditor)] = cached;
-                }
-
-                return (IDesktopLinkEditor)cached;
-            }
-        }
-    }
 
     /// <inheritdoc/>
     public IFileSystemProbe FileSystem { get; }

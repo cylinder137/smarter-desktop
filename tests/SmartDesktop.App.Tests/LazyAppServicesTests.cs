@@ -115,7 +115,7 @@ public sealed class LazyAppServicesTests
     }
 
     [Fact]
-    public void DesktopLinks_ForwardsToDesktopService()
+    public void Desktops_AddShortcuts_ResolvesLazilyFromCompositionRoot()
     {
         var settings = new FakeSettingsStore();
         var desktops = new FakeDesktopService(settings);
@@ -131,8 +131,8 @@ public sealed class LazyAppServicesTests
             out _,
             out _);
 
-        // ADR-18 §3：端口职责已并入 IDesktopService，这里按需转发。
-        services.DesktopLinks.AddShortcuts(created.Id, ["a"]);
+        // ADR-17 决策 1 收口：IDesktopLinkEditor 端口已删除，职责由 IDesktopService 承担（ADR-18 §3）。
+        services.Desktops.AddShortcuts(created.Id, ["a"]);
 
         Assert.Contains("a", desktops.Desktops.Single(d => d.Id == created.Id).ShortcutIds);
     }
