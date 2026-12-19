@@ -8,19 +8,16 @@ namespace SmartDesktop.Core.Sync;
 /// <see cref="ILibraryService"/> 的默认实现：链接库（links）的读写、去重、同步与核验。
 /// </summary>
 /// <remarks>
-/// <para>数据落盘统一走 <see cref="IJsonStore"/>（DESIGN.md 3.5 原子写 + 串行化）；
-/// 本类另加进程内锁，保证「读-改-写」整体原子，避免两个 Upsert 并发时互相覆盖。</para>
+/// <para>数据落盘统一走 <see cref="LibraryLinksStore"/>（内部封装 <see cref="IJsonStore"/> 原子写 + 进程内锁）；
+/// 本类与 <see cref="LibraryItemEditor"/> 共用同一门面实例，保证「读-改-写」整体原子，避免并发互相覆盖。</para>
 /// <para>去重键 = <see cref="LinkId.FromNormalizedTarget(string)"/>（3.2）；规范化由
 /// <see cref="IShortcutParser.NormalizeTarget"/> 完成，本类不自行规范化。</para>
 /// </remarks>
 public sealed class LibraryService : ILibraryService
 {
-    private readonly IJsonStore _store;
+    private readonly LibraryLinksStore _links;
     private readonly IShortcutParser _parser;
     private readonly IShortcutScanner _scanner;
-    private readonly string _linksDirectory;
-    private readonly string _linksFilePath;
-    private readonly object _sync = new();
 
     /// <summary>构造链接库服务。</summary>
     /// <param name="store">JSON 存储。</param>
@@ -28,29 +25,25 @@ public sealed class LibraryService : ILibraryService
     /// <param name="parser">.lnk 解析器。</param>
     /// <param name="scanner">快捷方式扫描器。</param>
     public LibraryService(IJsonStore store, string rootPath, IShortcutParser parser, IShortcutScanner scanner)
+        : this(new LibraryLinksStore(store, rootPath), parser, scanner)
     {
-        ArgumentNullException.ThrowIfNull(store);
-        ArgumentException.ThrowIfNullOrWhiteSpace(rootPath);
-        ArgumentNullException.ThrowIfNull(parser);
-        ArgumentNullException.ThrowIfNull(scanner);
+    }
 
-        _store = store;
-        _parser = parser;
-        _scanner = scanner;
-        _linksDirectory = RepositoryLayout.GetLinksDirectory(rootPath);
-        _linksFilePath = RepositoryLayout.GetLinksFilePath(rootPath);
+    /// <summary>构造链接库服务（组合根 / 测试注入：与 <see cref="LibraryItemEditor"/> 共用同一门面）。</summary>
+    internal LibraryService(LibraryLinksStore links, IShortcutParser parser, IShortcutScanner scanner)
+    {
+        _links = links ?? throw new ArgumentNullException(nameof(links));
+        _parser = parser ?? throw new ArgumentNullException(nameof(parser));
+        _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
     }
 
     /// <inheritdoc/>
     public IReadOnlyList<LibraryItem> GetItems(bool includeRemoved = false)
     {
-        lock (_sync)
-        {
-            LinkLibraryDocument document = LoadDocument();
-            return includeRemoved
-                ? document.Items.ToList()
-                : document.Items.Where(i => !i.Removed).ToList();
-        }
+        LinkLibraryDocument document = _links.LoadDocument();
+        return includeRemoved
+            ? document.Items.ToList()
+            : document.Items.Where(i => !i.Removed).ToList();
     }
 
     /// <inheritdoc/>
@@ -59,9 +52,8 @@ public sealed class LibraryService : ILibraryService
         ArgumentNullException.ThrowIfNull(item);
         ArgumentException.ThrowIfNullOrWhiteSpace(lnkSourcePath);
 
-        lock (_sync)
+        return _links.Update(document =>
         {
-            LinkLibraryDocument document = LoadDocument();
             DateTime now = DateTime.UtcNow;
 
             string id = ComputeId(item);
@@ -83,7 +75,6 @@ public sealed class LibraryService : ILibraryService
 
                 CopyIntoLinks(lnkSourcePath, fileName);
                 document.Items.Add(created);
-                SaveDocument(document);
                 return created;
             }
 
@@ -104,9 +95,8 @@ public sealed class LibraryService : ILibraryService
 
             CopyIntoLinks(lnkSourcePath, existing.FileName);
             Replace(document, updated);
-            SaveDocument(document);
             return updated;
-        }
+        });
     }
 
     /// <inheritdoc/>
@@ -114,9 +104,8 @@ public sealed class LibraryService : ILibraryService
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);
 
-        lock (_sync)
+        _links.Update(document =>
         {
-            LinkLibraryDocument document = LoadDocument();
             LibraryItem? existing = document.Items.FirstOrDefault(i => i.Id == id);
             if (existing is null)
             {
@@ -124,8 +113,7 @@ public sealed class LibraryService : ILibraryService
             }
 
             Replace(document, existing with { Removed = removed });
-            SaveDocument(document);
-        }
+        });
     }
 
     /// <inheritdoc/>
@@ -133,11 +121,10 @@ public sealed class LibraryService : ILibraryService
     {
         ArgumentNullException.ThrowIfNull(scanRoots);
 
-        lock (_sync)
+        return _links.Update(document =>
         {
             var report = new LinkUpdateReport { StartedAt = DateTime.UtcNow };
             IReadOnlyList<ShortcutHit> hits = _scanner.Scan(scanRoots, ct);
-            LinkLibraryDocument document = LoadDocument();
             DateTime now = DateTime.UtcNow;
 
             foreach (ShortcutHit hit in hits)
@@ -181,7 +168,7 @@ public sealed class LibraryService : ILibraryService
                     continue;
                 }
 
-                string linksCopy = Path.Combine(_linksDirectory, existing.FileName);
+                string linksCopy = Path.Combine(_links.LinksDirectory, existing.FileName);
                 DateTime existingWriteTime = File.Exists(linksCopy)
                     ? File.GetLastWriteTimeUtc(linksCopy)
                     : DateTime.MinValue;
@@ -210,21 +197,14 @@ public sealed class LibraryService : ILibraryService
             report.Removed.AddRange(document.Items.Where(i => i.Removed));
             ReachabilityAudit audit = AuditReachabilityCore(document, ct);
 
-            SaveDocument(document);
             return report with { Audit = audit, CompletedAt = DateTime.UtcNow };
-        }
+        });
     }
 
     /// <inheritdoc/>
     public ReachabilityAudit AuditReachability(CancellationToken ct)
     {
-        lock (_sync)
-        {
-            LinkLibraryDocument document = LoadDocument();
-            ReachabilityAudit audit = AuditReachabilityCore(document, ct);
-            SaveDocument(document);
-            return audit;
-        }
+        return _links.Update(document => AuditReachabilityCore(document, ct));
     }
 
     private ReachabilityAudit AuditReachabilityCore(LinkLibraryDocument document, CancellationToken ct)
@@ -240,7 +220,7 @@ public sealed class LibraryService : ILibraryService
                 continue;
             }
 
-            string copyPath = Path.Combine(_linksDirectory, item.FileName);
+            string copyPath = Path.Combine(_links.LinksDirectory, item.FileName);
             if (!File.Exists(copyPath))
             {
                 Replace(document, item with { IsBroken = true });
@@ -256,9 +236,9 @@ public sealed class LibraryService : ILibraryService
         }
 
         // 5.7 第 3 步：遍历 links 下全部 .lnk，判定目标可达性（只做存在性判断，绝不启动目标）。
-        if (Directory.Exists(_linksDirectory))
+        if (Directory.Exists(_links.LinksDirectory))
         {
-            foreach (string lnkPath in Directory.EnumerateFiles(_linksDirectory, "*.lnk", SearchOption.TopDirectoryOnly)
+            foreach (string lnkPath in Directory.EnumerateFiles(_links.LinksDirectory, "*.lnk", SearchOption.TopDirectoryOnly)
                          .OrderBy(static f => f, StringComparer.OrdinalIgnoreCase))
             {
                 ct.ThrowIfCancellationRequested();
@@ -349,8 +329,8 @@ public sealed class LibraryService : ILibraryService
 
     private void CopyIntoLinks(string lnkSourcePath, string fileName)
     {
-        Directory.CreateDirectory(_linksDirectory);
-        string destination = Path.Combine(_linksDirectory, fileName);
+        Directory.CreateDirectory(_links.LinksDirectory);
+        string destination = Path.Combine(_links.LinksDirectory, fileName);
         File.Copy(lnkSourcePath, destination, overwrite: true);
     }
 
@@ -368,7 +348,8 @@ public sealed class LibraryService : ILibraryService
         }
     }
 
-    private static string EnsureUniqueFileName(
+    /// <summary>为不同目标同名时分配唯一文件名（7.2.3）；<see cref="LibraryItemEditor"/> 重命名时复用。</summary>
+    internal static string EnsureUniqueFileName(
         string desiredFileName,
         string selfId,
         string sourcePath,
@@ -426,16 +407,5 @@ public sealed class LibraryService : ILibraryService
         {
             document.Items[index] = updated;
         }
-    }
-
-    private LinkLibraryDocument LoadDocument()
-    {
-        JsonLoadResult<LinkLibraryDocument> result = _store.Load<LinkLibraryDocument>(_linksFilePath);
-        return result.Value;
-    }
-
-    private void SaveDocument(LinkLibraryDocument document)
-    {
-        _store.Save(_linksFilePath, document with { UpdatedAt = DateTime.UtcNow });
     }
 }
