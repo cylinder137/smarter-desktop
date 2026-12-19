@@ -62,6 +62,27 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [DOC] 下发 B / C 两轨任务书(第 3 版):跨用户桌面枚举与图标提取 / 备份清单与备份闸门
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:ADR-022 ~ ADR-027 裁决入库后,4 个新契约的实现落到 B / C 两轨(ADR-022 决策 5 与 ADR-024 归 B 轨;ADR-026 / ADR-027 归 C 轨)。用户决定由自己安排两轨开工,验收方把两本任务书落库,便于直接派发并留痕。
+- **改动内容**:
+  1. 新增 `docs/wave2/B-TRACK-BRIEF-V3.md`:`GetAllUserDesktopPaths()` 真实实现(跳重解析点 / 无权限跳过不抛异常 / `Public` 不混入)、`IIconService`(Core 不依赖 WPF 与 System.Drawing.Common、原生声明收敛 `Core/Native/**`、句柄必释放、失败返回 false)、`UserDesktopPathGuard`(用户根由子进程枚举、只放行 `.lnk` / `.url`)、三个新提权 op 的子进程实现(删除类须独立复核 `backupEntrySha256` + `backupSourcePath`)、组合根接线、四类拒绝场景单测。
+  2. 新增 `docs/wave2/C-TRACK-BRIEF-V3.md`:`IBackupManifestStore`(原子写 `<root>\.smartsd\backup-manifest.json`,备份本体即 `links`)、`IBackupGate`、同步器「清单外删除」逐项过闸门且未覆盖项计入报告、维护入口并入所有用户桌面、巡检四态与两种删除动作的区分、组合根接线(要仓库根)、闸门与四态单测。
+  3. 两本任务书统一写明:契约面 v1 ~ v3 已冻结,改签名必须走 ADR(9.2);`Core/Composition/CoreServiceProvider.cs` 由 B / C 两轨**按成员分块**提交,不得改他人成员;测试归 9.5 既有子目录、**不新建目录**;独立 worktree + 路径限定提交 + 不 push。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `docs/wave2/B-TRACK-BRIEF-V3.md` | 新增,共 74 行 | B 轨第 3 版任务书 |
+  | `docs/wave2/C-TRACK-BRIEF-V3.md` | 新增,共 73 行 | C 轨第 3 版任务书 |
+  | `DEVLOG.md` | L65-L84 | 本条记录 |
+- **回滚方式**:`git revert <本条提交 hash>`;或直接删除两份任务书文件。
+- **验证**:
+  - 两本任务书的条目逐条对应已入库的 ADR-022 / ADR-024 / ADR-025 / ADR-026 / ADR-027,无孤立需求、无草案残留(草案的 `backupEntryId` 已按裁决改为哈希 + 源路径)。
+  - 写入边界与 9.1 的轨道划分一致;测试目录沿用 9.5 既有子目录。
+  - 两轨的组合根接线职责按成员切分,避免同文件争用。
+
 ### [DOC] 裁决并入库 ADR-022~027 + 补建 ADR-020 + 契约面 v3 冻结
 
 - **提交**:与本条记录同一提交
