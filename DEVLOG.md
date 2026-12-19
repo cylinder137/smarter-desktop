@@ -62,6 +62,52 @@ SmartDesktop 开发日志。**追加式，只增不删。**
 
 ## 2026-12-19
 
+### [DOC] 裁决并入库 ADR-022~027 + 补建 ADR-020 + 契约面 v3 冻结
+
+- **提交**:与本条记录同一提交
+- **分支**:`main`(验收方推进)
+- **改动原因**:
+  1. 用户 2026-12-19 裁决「跨用户写入和删除都做上……安装后第一次运行时即进行全量扫描对所有用户目录下的快捷方式录入备份……有这个备份在且后续自动刷新查询每个用户的桌面路径以及 smartdesktop 路径下每个桌面路径里的快捷方式进行维护……同步结束后再遍历检查已有的快捷方式库是否可达并提示用户是否删除不可达的快捷方式」。由此产生 ADR-022 ~ ADR-027 六个决策;此前只有会话侧的**未裁决草案**(`.workbuddy/ADR草案-022至027.md`),A 轨已在草案「推荐决策」下开工并交付 `7d15a73`。
+  2. ADR-020 的决策已在 `c414ba5` 写入 DESIGN 0.3 台账与 5.6 步骤重排,但当时**漏建** `docs/adr/ADR-020-*.md`,造成编号有决策无文件。
+  3. A 轨交付时提出两处需主轨拍板的问题(新增契约的实现归属、`GetAllUserDesktopPaths()` 的占位方式),以及一处命名差异(草案 `backupEntryId` vs 代码 `BackupEntrySha256`)。
+- **改动内容**:
+  1. **裁决并入库 6 份 ADR**:`ADR-022`(扫描范围扩展到所有用户桌面)、`ADR-023`(外部桌面语义与维护边界)、`ADR-024`(图标提取契约 `IIconService`)、`ADR-025`(跨用户提权 op 与 `UserDesktopPathGuard`)、`ADR-026`(首次运行全量备份)、`ADR-027`(维护的备份闸门 + 同步后可达性巡检)。均标记「已接受」,并按裁决落到 DESIGN。
+  2. **补建 `ADR-020`**:不改写既有编号、不改写已落地的 DESIGN 内容,只把决策原文固化归档,并注明漏建原因。
+  3. **DESIGN.md 同步**:0.3 台账登记 ADR-22~27;3.2 新增 `backup-manifest.json` 覆盖清单(含 `sha256` 凭据);4.4 扫描源增加 `C:\Users` 下每个用户的 `Desktop`,并写明权限 / 隐私 / 首次备份提权约束;5.3 增外部桌面边界(运行时枚举、不落 `desktops.json`、删除受备份闸门约束、普通文件永不触碰、切换需二次确认);7.3.3 增巡检四态与「可恢复移除 / 彻底删除」两种动作的区分;7.5 增 `writeToUserDesktop` / `deleteFromUserDesktop` / `backupUserDesktops` 三个 op 与三类守卫分工;8.4 增「契约面 v3」段。
+  4. **ADR-018 补一节**:说明 v3 由 ADR-022 ~ ADR-027 增补,v1 / v2 签名不变。
+  5. **任务书补记归档** `docs/wave2/A-TRACK-BRIEF-V2.md`:A 轨「契约与模型 第 2 版」的必交付、验收标准,以及本次对两个拍板问题的裁决结论(此前以会话消息下发,未入库)。
+  6. **命名统一**:草案 ADR-025 决策 4 的 `backupEntryId` **不采纳**,统一为 `backupEntrySha256` + `backupSourcePath` —— id 无法证明副本未损坏,哈希才是证据。
+- **对 A 轨两个拍板问题的裁决**:
+  1. 新增契约的**实现归属**:选 **(a) 由 B / C 轨**交付实现后各自把组合根工厂接上(沿用 C 轨「ILibraryItemEditor 交付」、D 轨「组合根接入桌面与迁移服务」的既有做法)。不再开 A2 波次 —— 契约与实现耦合在同一条轨会破坏 9.1 的所有权边界。
+  2. `GetAllUserDesktopPaths()` 的**默认接口实现占位**:**批准**。刻意响亮失败(`NotSupportedException`),避免空列表被误读为「本机没有别的用户」,同时不打断 B / C / D / E 轨已有的 6 个实现者与测试假件;B 轨在 `KnownFolderService` 上覆盖后,默认实现不再触发。
+- **涉及文件**:
+  | 文件 | 行号 | 改动 |
+  | --- | --- | --- |
+  | `DESIGN.md` | L62 | 0.3 台账登记 ADR-22 ~ ADR-27 |
+  | `DESIGN.md` | L237 | 3.2 增 `backup-manifest.json` 覆盖清单 |
+  | `DESIGN.md` | L383 | 4.4 扫描源扩展 + 权限 / 隐私 / 提权约束 |
+  | `DESIGN.md` | L459 | 5.3 增外部桌面边界 |
+  | `DESIGN.md` | L695 | 7.3.3 增巡检四态与删除提示语义 |
+  | `DESIGN.md` | L717 | 7.5 增三个新 op 与三类守卫分工 |
+  | `DESIGN.md` | L0 | 8.4 增「契约面 v3」段 |
+  | `docs/adr/ADR-020-desktop-delete-switch-precondition.md` | 新增,共 27 行 | 补建漏落的 ADR-020 |
+  | `docs/adr/ADR-022-scan-all-user-desktops.md` | 新增,共 34 行 | 扫描范围扩展到所有用户桌面 |
+  | `docs/adr/ADR-023-external-desktop-semantics.md` | 新增,共 41 行 | 外部桌面语义与维护边界 |
+  | `docs/adr/ADR-024-icon-extraction-contract.md` | 新增,共 27 行 | 图标提取契约 |
+  | `docs/adr/ADR-025-cross-user-elevation-ops.md` | 新增,共 34 行 | 跨用户提权 op 与守卫 |
+  | `docs/adr/ADR-026-first-run-full-backup.md` | 新增,共 35 行 | 首次运行全量备份 |
+  | `docs/adr/ADR-027-backup-gate-and-reachability-sweep.md` | 新增,共 38 行 | 备份闸门 + 同步后巡检 |
+  | `docs/adr/ADR-018-contract-surface-v2-freeze.md` | L151 | 补「契约面 v3 的增补」一节 |
+  | `docs/wave2/A-TRACK-BRIEF-V2.md` | 新增,共 40 行 | A 轨任务书第 2 版补记归档 |
+  | `DEVLOG.md` | L65-L109 | 本条记录 |
+- **回滚方式**:`git revert <本条提交 hash>` 整体撤销;新增 ADR 与任务书文件删除即可;DESIGN.md 的七处改动按上表行号还原。
+- **验证**:
+  - 六份 ADR 的决策与用户裁决原文逐条对齐(跨用户写删、首次全量备份、备份为维护前置、同步后巡检并提示删除不可达项)。
+  - `docs/adr/` 现有 ADR-010 ~ ADR-021、ADR-022 ~ ADR-027,**编号连续无空缺**(ADR-020 此前空缺已补建)。
+  - DESIGN.md 的台账、3.2、4.4、5.3、7.3.3、7.5、8.4 七处与六份 ADR 交叉引用一致,无孤立引用、无反向引用。
+  - 契约面 v3 只增不改:v1 / v2 既有签名未出现在任何一份新 ADR 的改动清单中。
+  - A 轨 `7d15a73` 的实际代码与裁决结论逐条核对一致(已在合入前单独复核)。
+
 ### [F] 最终打包基线(含 B 轨自启修复)+ 实机测试 / Debug 指南
 
 - **提交**：与本条记录同一提交

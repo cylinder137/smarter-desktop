@@ -147,3 +147,14 @@ public interface IRepositoryInitializer
 - v1 的 11 个接口签名不变,本次是**新增**,不构成对已冻结接口的修改。
 - E 轨在组合根就绪后可收口:删除 `App/Ports/**` 中被替代的端口,`AppServicesLoader` 改为从组合根反射取实现。
 - A2 轨产出契约文件后,本 ADR 的签名即 **Contracts v2**;此后任何改动重新走 9.2 三步。
+
+## 补充(2026-12-19):契约面 v3 的增补
+
+本 ADR 冻结的是**契约面 v2**。后续由 ADR-022 ~ ADR-027 增补为 **契约面 v3**,仍遵守「只增不改」原则:v1 / v2 的既有签名全部保持不变,本批只新增 4 个契约成员 / 接口与相关模型。
+
+- `IKnownFolderService.GetAllUserDesktopPaths()`(ADR-022)
+- `IIconService`(ADR-024)
+- `IBackupManifestStore`(ADR-026)
+- `IBackupGate`(ADR-027)
+
+**最终签名以 ADR-022 ~ ADR-027 为准**;各实现的归属与接线方式见 DESIGN 8.4「契约面 v3」段。

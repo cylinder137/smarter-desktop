@@ -59,6 +59,12 @@
 | ADR-19 | 新增提权 op `restoreToPublicDesktop` | 7.5 规定新增 op 必须单独走 ADR;ADR-17 的 G6 授权「放回公共桌面」 | 已定 |
 | ADR-20 | 删除桌面时,切换当前桌面**前置**到所有变更动作之前 | 备份会往 links 写副本、归档会把普通文件移出待删桌面,两者都是变更动作;若它们先执行而切换失败,待删桌面已被改动,「中止删除」名不副实。前置后切换失败时待删桌面零改动,无需回滚 | 已定 |
 | ADR-21 | 引入 `WPF-UI` 4.3.0 作为 App 层外观依赖,8.2 第三方依赖改为白名单 | 8.2 原条款的动机是「避免用户装完还要装第三方依赖」,而 8.7 单文件自包含发布会把依赖一起打包,该顾虑不成立;手写整套 Fluent 控件模板的长期维护成本高于引入成熟 MIT 库 | 已定 |
+| ADR-22 | 扫描范围扩展到 `C:\Users` 下所有用户桌面 | 用户裁决要求维护覆盖「每个用户的桌面路径」;4.4 扫描源只有三类,`IKnownFolderService` 也无「所有用户」概念 | 已定 |
+| ADR-23 | 外部桌面语义(`DesktopKind.External`)与维护边界 | 裁决要求跨用户写入与删除都做上,但必须先有备份;外部桌面运行时枚举、不落 `desktops.json` | 已定 |
+| ADR-24 | 图标提取契约 `IIconService` | UI 要展示图标,全仓库无图标提取代码;Core 不得依赖 WPF / System.Drawing.Common | 已定 |
+| ADR-25 | 跨用户写入与删除的提权 op + `UserDesktopPathGuard` | 他人桌面不可写;新增 op 必须走 ADR,且白名单根绝不来自 payload | 已定 |
+| ADR-26 | 首次运行全量备份(备份本体即 links + `backup-manifest.json` 覆盖清单) | 裁决要求安装后首次运行即全量备份,且「有这个备份在」是维护前置条件 | 已定 |
+| ADR-27 | 维护的备份闸门 + 同步后可达性巡检 | 裁决要求同步后巡检并提示删除不可达项;删除必须先过备份闸门 | 已定 |
 
 ### 0.4 术语与实现的对应约定
 
@@ -228,6 +234,42 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 | `isCommon` | 通用项标记:为 true 表示「所有人都能看到的桌面图标」(仍留在公共桌面)。旧数据缺该字段时按 false 读取 |
 | `sourcePaths` | 本次扫描发现该目标的全部位置,用于 UI 展示"来自哪里"与冲突提示 |
 
+#### 3.2.1 backup-manifest.json(备份覆盖清单,ADR-026)
+
+> **备份本体就是链接库本身** —— 备份副本存放在 `<root>\links`,与既有链接库同一套 `links.json` 登记(ADR-026 决策 1)。本文件只是**索引 / 判据**,不是另一份备份。
+
+```json
+{
+  "schemaVersion": 1,
+  "completedAt": "2026-12-19T08:00:00Z",
+  "scanRoots": [
+    "C:\\Users\\Bob\\Desktop",
+    "D:\\SmartDesktop\\默认桌面"
+  ],
+  "entries": [
+    {
+      "sourcePath": "C:\\Users\\Bob\\Desktop\\Google Chrome.lnk",
+      "linkFileName": "Google Chrome.lnk",
+      "size": 1945,
+      "writtenAt": "2026-12-19T07:59:58Z",
+      "sha256": "9f2c1ab4..."
+    }
+  ]
+}
+```
+
+| 字段 | 说明 |
+| --- | --- |
+| `completedAt` | 备份完成时间(UTC) |
+| `scanRoots` | 本次扫描覆盖的根目录列表 |
+| `sourcePath` | 被备份的源 `.lnk` 绝对路径 |
+| `linkFileName` | `links` 目录内的副本文件名 |
+| `size` / `writtenAt` | 副本大小与最后写入时间 |
+| `sha256` | 副本的 SHA-256;**删除闸门以此为凭据**(ADR-025 决策 4) |
+
+- **「第一次运行」判定**:本文件**不存在**即视为尚未备份;存在但校验失败(缺副本 / 哈希不符)视为**备份损坏**,必须重建后才允许维护(ADR-026 决策 3)。
+- 删除凭据在 payload 中的字段名为 `backupEntrySha256` + `backupSourcePath`(**不用** `backupEntryId` —— id 无法证明副本未损坏)。
+
 ### 3.3 desktops.json
 
 ```json
@@ -338,6 +380,11 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 ### 4.4 步骤 3:收集快捷方式
 
 - 扫描源:`%USERPROFILE%\Desktop`、`C:\Users\Public\Desktop`,以及已有的所有【桌面】目录。
+- 扫描源:`%USERPROFILE%\Desktop`、`C:\Users\Public\Desktop`、**`C:\Users` 下每个用户的 `Desktop`**(ADR-022),以及已有的所有【桌面】目录。
+  - 枚举用户桌面时跳过重解析点(`Default` / `Default User` / `All Users`);`Public` 仍单独走公共桌面目录。
+  - 跨用户读取通常被 ACL 拒绝:**无权限目录一律跳过并记日志**,不报错、不中断整批。
+  - **首次全量备份必须提权执行**(ADR-026),否则备份必然残缺 —— 残缺备份比没有备份更危险。
+  - 隐私:只读 `.lnk` 元数据(目标 / 参数 / 图标位置 / 时间戳),**不读文件内容**;首次运行与设置页明示「会读取并备份本机其他用户的桌面快捷方式」。
 - 对每个 .lnk:解析目标 → 规范化 → 与 links.json 比对。
   - 库中无此目标 → 新增条目,复制 .lnk 进 links。
   - 库中已有 → 比较 .lnk 的 **最后写入时间**;更新的覆盖 links 中的副本并更新 `sourcePaths` 与元数据;旧的丢弃。
@@ -408,6 +455,12 @@ D:\SmartDesktop\                  ← 仓库根目录(用户选定)
 ```
 
 **关键约束**:步骤 2 只管理 `.lnk` 与 `.url`,用户放进桌面目录的普通文件永远不被自动删除。
+
+**外部桌面(ADR-023)**:目标桌面可以是 `C:\Users` 下其他用户的桌面(`DesktopKind.External`,**运行时枚举,不写入 `desktops.json`**)。
+- 切换前同样走步骤 1 校验;**UI 必须二次确认并明示**「这会把你的桌面指向别人的桌面目录」这一语义。
+- 对外部桌面允许做「清单内覆盖 / 清单外删除」的维护同步,但**删除类动作受备份闸门硬性约束**(ADR-026 / ADR-027):备份清单缺失、校验失败或未覆盖该项时,**拒绝删除该项**。
+- **仍然禁止**:删除外部桌面本身、归档其非快捷方式文件、任何目录级破坏。外部桌面的普通文件**永不触碰**。
+- 写删外部桌面一律走提权(ADR-025),非提权路径下只读。
 
 ### 5.4 Shell 刷新机制
 
@@ -639,6 +692,11 @@ else:
 
 失效项**只标记不自动删除**。UI 提供"移除失效项"批量操作(逻辑删除,遵循 7.2.4 的 removed 语义)。这样避免误删用户只是暂时没插盘的移动硬盘上的图标。
 
+**维护后的巡检与删除提示(ADR-027)**:同步结束后追加一次可达性巡检,结果按四态分类:
+- **只有 `Broken`(已失效)才进入「是否删除」提示**;`NoTarget`(无目标)与 `UncheckedNetwork`(网络路径未检测)**不得**提示删除 —— 前者可能是解析失败,后者是网络盘未挂载,删了会误伤。
+- 提示必须区分两种动作,**不得混用**:**「从链接库移除(可恢复)」**(默认选项)与**「彻底删除桌面上的快捷方式文件(需备份才允许)」**(显式二次确认的次级选项)。
+- 彻底删除逐项走备份闸门 + 提权 op `deleteFromUserDesktop`(ADR-025);备份清单缺失、校验失败或该项未覆盖时,**拒绝删除该项**,并在报告中列为「未备份,已跳过删除」。
+
 ### 7.4 files 的双重身份
 
 `files` 同时是:
@@ -655,8 +713,13 @@ else:
 - 公共桌面目录 `C:\Users\Public\Desktop` 对普通用户**只读**,删除 / 移动其中文件需要管理员权限。
 - 提权实现:同一 exe 以 `--elevated-apply <payloadPath>` 重新启动并使用 `runas` 动词。
   - payload 为 JSON:`{ "operations": [ { "op": "moveToLibrary", "sourcePath": "...", "targetName": "..." } ] }`。`op` 取值见 `ElevationOperationKinds`,新增取值必须走 ADR(ADR-15 已批准新增 `moveToFile` 与可选 `targetDirectory`;ADR-19 已批准新增 `restoreToPublicDesktop`:源必须落在仓库白名单根下,目标固定为公共桌面目录,**不接受** `targetDirectory`)。
+
+- **跨用户写删与备份的新 op**(ADR-25 / ADR-26):`writeToUserDesktop`(把仓库 `links` 内的 `.lnk` 复制到指定用户桌面)、`deleteFromUserDesktop`(删除指定用户桌面内的指定 `.lnk`,**必须先过备份闸门**)、`backupUserDesktops`(枚举全部用户桌面并把 `.lnk` 副本备份进 `links`)。
+  - 用户根**一律由子进程自行枚举**(`C:\Users` + 跳重解析点),**绝不接受 payload 提供**;payload 里的 `owner` 只是意图声明,不构成授权。
+  - 删除类操作还须带 `backupEntrySha256` + `backupSourcePath`,由子进程**独立复核**副本存在且哈希匹配,否则拒绝该项。
 - **目标白名单不来自 payload**:子进程从本地状态指针(ADR-14)读取仓库根目录,只允许目标落在 `<root>\files` 或 `<root>\links` 之下;payload 自带的 `targetDirectory` 必须落在该白名单内,否则拒绝(ADR-15)。
 - **两类 op 的校验方向不同**:从公共桌面**移出**(`moveToLibrary` / `moveToFile`)的源必须在公共桌面目录内;向公共桌面**写入**(`restoreToPublicDesktop`)的源必须在仓库白名单根内、目标固定为公共桌面目录,不得由 payload 指定(ADR-19)。
+- **三类守卫分工**(ADR-16 / ADR-25):仓库侧 `RepositoryPathGuard`(根取自本地状态指针)、公共桌面侧 `PublicDesktopPathGuard`、用户桌面侧 `UserDesktopPathGuard`。用户桌面守卫只允许 `.lnk` / `.url`,并禁通配符 / 备用数据流 / `..` 逃逸 / 路径链上的重解析点;既有白名单**不放宽**。
   - 子进程执行后写入 `payloadPath + ".result"`,父进程轮询读取并提示每项成功 / 失败。
   - 子进程必须做**参数校验**:只允许操作 payload 中明确列出的路径,且必须位于公共桌面目录内,防止被利用为任意文件提权工具。
 - 失败处理:某项失败(如文件被占用)→ 保留该项在公共桌面,报告给用户,不阻断其余项。
@@ -843,6 +906,10 @@ public interface ISettingsStore
 **组合根(ADR-11)**:App 获取实现的唯一合法路径是 Core 提供的组合根(位于 `Core/Composition/**`,由 A 轨在 Wave 2 收口时产出)。App 允许引用 Contracts 接口与该组合根,**不得**直接 `new` 或引用其他实现类。
 
 **契约面 v2(ADR-17 / ADR-18)**:v1 的 11 个接口签名**保持不变**(只增不改),由 ADR-17 受理缺口、ADR-18 冻结签名 —— 新增 `IWindowStyleService`(B 轨实现)、`ILibraryItemEditor`(C 轨实现)、`IRepositoryInitializer`(A2 轨实现);`IDesktopService` 增加清单写入成员 `SetShortcutIds` / `AddShortcuts`(D 轨实现,订正见 ADR-18 §3);`LibraryItem` 增 `isCommon` 字段(A2 轨同步 3.2)。**最终签名以 ADR-18 为准**,真实契约文件由 A2 轨按 ADR-18 产出后冻结为 Contracts v2;G6 的新提权 op 见 ADR-19。
+
+**契约面 v3(ADR-22 ~ ADR-27)**:v1 / v2 的既有签名**全部保持不变**(只增不改)。本批只新增:`IKnownFolderService.GetAllUserDesktopPaths()`(ADR-22,B 轨实现)、`IIconService`(ADR-24,B 轨实现)、`IBackupManifestStore`(ADR-26,C 轨实现)、`IBackupGate`(ADR-027,C 轨实现);模型侧新增 `UserDesktopPath` / `BackupManifest` / `BackupManifestEntry` / `BackupManifestValidation`、`DesktopKind.External`、`DesktopDefinition.owner`、`AppSettings.crossUserConsentShown` / `autoMaintainOnStartup`。
+- 新增接口的**实现归 B / C 轨,各自把组合根工厂接上**(沿用 C 轨 / D 轨既有做法:实现交付时改同一文件)。
+- `GetAllUserDesktopPaths()` 在 B 轨交付前以**默认接口实现**占位,调用抛 `NotSupportedException`(响亮失败,避免空列表被误读成「本机没有别的用户」);B 轨覆盖后默认实现不再被触发。
 
 ### 8.5 Shell 互操作层约定
 
